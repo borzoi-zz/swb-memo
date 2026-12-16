@@ -5,6 +5,10 @@
 const SWB=window.SWB;
 const SCOPE="https://www.googleapis.com/auth/drive.appdata",FILE_NAME="swb-memo.json";
 const CIDK="todo_client_id",TOK="todo_token",STK="todo_oauth_state";
+/* ログインの自動更新: ON=このアプリでログイン済み / OFF=利用者が無効化 / BLOCK=自動では通らなかった（手動ログインまで再試行しない） */
+const AUTO="swb_auth_on",OFF="swb_auth_off",BLOCK="swb_auth_block",TRY="swb_auth_try",SILENT="swb_auth_silent",HINT="swb_auth_hint",TAB="swb_auth_tab";
+const RETRY_MS=10*60*1000;
+const nav={go:(u,silent)=>{if(silent)location.replace(u);else location.href=u;}};
 /* クライアントIDをここに書くと端末ごとの入力が不要になる（公開されても問題ない値） */
 const DEFAULT_CLIENT_ID="";
 const API="https://www.googleapis.com/drive/v3/files",UP="https://www.googleapis.com/upload/drive/v3/files";
@@ -23,20 +27,61 @@ async function flush(){
   /* ログイン画面へ移る前に、入力中の下書きを端末へ書く（app.js側が用意） */
   try{if(typeof window.flushDrafts==="function")window.flushDrafts();}catch(e){}
 }
-async function login(){
+async function login(silent){
+  silent=silent===true;
   if(!clientId()){toast("先にクライアントIDを保存してください");return;}
   if(navigator.onLine===false){status();return;}
   const st=uid()+uid();
   if(!put(STK,st)){errText="この端末に保存できないため、ログインできません";status();return;}
+  put(SILENT,silent?st:null);
   await flush();
-  location.href="https://accounts.google.com/o/oauth2/v2/auth?"+new URLSearchParams({client_id:clientId(),redirect_uri:redirectUri(),response_type:"token",scope:SCOPE,state:st,include_granted_scopes:"true"});
+  const q={client_id:clientId(),redirect_uri:redirectUri(),response_type:"token",scope:SCOPE,state:st,include_granted_scopes:"true"};
+  if(silent){q.prompt="none";if(get(HINT))q.login_hint=get(HINT);}
+  nav.go("https://accounts.google.com/o/oauth2/v2/auth?"+new URLSearchParams(q),silent);
+}
+/* 期限が切れていたら、画面操作なしでGoogleへ行って戻る。入力中・編集画面やダイアログを開いている間はしない */
+function canRefresh(){
+  if(!clientId()||!get(AUTO)||get(OFF)||get(BLOCK)||token())return false;
+  if(navigator.onLine===false||document.hidden)return false;
+  if(Date.now()-(+get(TRY)||0)<RETRY_MS)return false;
+  if(document.querySelector(".sheet,.modalbg"))return false;
+  const a=document.activeElement;
+  return !(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+}
+/* 電波が弱いと onLine=true でも移動に失敗し、アプリが画面ごと消える。先にGoogleへ届くか確かめる */
+async function reachable(){
+  const c=new AbortController(),k=setTimeout(()=>c.abort(),4000);
+  try{await fetch("https://www.googleapis.com/discovery/v1/apis?name=drive",{cache:"no-store",signal:c.signal});return true;}
+  catch(e){return false;}finally{clearTimeout(k);}
+}
+let refreshing=false;
+async function maybeRefresh(){
+  if(refreshing||!canRefresh())return false;
+  refreshing=true;
+  try{
+    if(!await reachable()||!canRefresh())return false;
+    put(TRY,String(Date.now()));
+    try{sessionStorage.setItem(TAB,S.tab);}catch(e){}
+    await login(true);return true;
+  }finally{refreshing=false;}
+}
+function restoreTab(){
+  try{const t=sessionStorage.getItem(TAB);if(t){sessionStorage.removeItem(TAB);S.tab=t;renderMain();}}catch(e){}
+}
+/* 次の自動更新で同じアカウントを選べるように、ログイン中のメールアドレスを端末にだけ覚える */
+async function rememberAccount(){
+  if(get(HINT)||!token())return;
+  try{const j=await api("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)");if(j&&j.user&&j.user.emailAddress)put(HINT,j.user.emailAddress);}catch(e){}
 }
 function finishLogin(){
   const p=new URLSearchParams(location.hash.slice(1));
   if(!p.get("state"))return;
-  const ok=p.get("state")===get(STK);put(STK,null);
+  const ok=p.get("state")===get(STK),silent=ok&&get(SILENT)===p.get("state");put(STK,null);put(SILENT,null);
   history.replaceState(null,"",location.pathname);
-  if(ok&&p.get("access_token"))put(TOK,JSON.stringify({v:p.get("access_token"),exp:Date.now()+((+p.get("expires_in")||3600)-60)*1000}));
+  if(ok&&p.get("access_token")){
+    put(TOK,JSON.stringify({v:p.get("access_token"),exp:Date.now()+((+p.get("expires_in")||3600)-60)*1000}));
+    put(AUTO,"1");put(BLOCK,null);put(TRY,null);
+  }else if(silent){put(BLOCK,"1");}   /* 自動更新が通らない（再同意が必要など）。ボタンからのログインに任せる */
   else errText="ログインできませんでした"+(p.get("error")?"（"+p.get("error")+"）":"");
 }
 
@@ -49,7 +94,7 @@ function statusText(){
   if(navigator.onLine===false)return "オフライン。操作はこの端末に保存されます"+w;
   if(!clientId())return "この端末のみに保存中。同期するには「設定」でクライアントIDを入れてください";
   if(errText)return "同期エラー: "+errText+w;
-  if(!token())return "同期するには「ログインして同期」を押してください"+w;
+  if(!token())return (get(BLOCK)?"Googleの確認が必要です。":"同期するには")+"「ログインして同期」を押してください"+w;
   if(meta.dirty)return "未同期の変更あり";
   return meta.lastSync?"Googleドライブと同期済み "+hhmm(meta.lastSync):"未同期";
 }
@@ -128,6 +173,7 @@ async function sync(){
       if(SWB.version()===v)meta.dirty=false;
     }
     meta.lastSync=Date.now();
+    put(AUTO,"1");await rememberAccount();
   }catch(e){
     if(!(e&&e.login))errText=(e instanceof TypeError||(e&&e.name==="AbortError"))?"通信できませんでした。後で自動的に再試行します":(e&&e.message)||String(e);
   }
@@ -145,19 +191,23 @@ function settingsCard(){
     h("div",{id:"sync-state",class:"mute",style:"margin-bottom:8px"},statusText()),
     h("div",{class:"f"},h("span",{class:"lb"},"GoogleのクライアントID"),inp),
     h("div",{class:"f"},h("span",{class:"lb"},"Googleに登録する「承認済みのリダイレクトURI」"),h("div",{style:"user-select:all;overflow-wrap:anywhere"},redirectUri())),
+    h("label",{class:"row",style:"margin:10px 0"},h("input",{type:"checkbox",style:"width:auto",...(get(OFF)?{}:{checked:true}),onchange:e=>{put(OFF,e.target.checked?null:"1");if(e.target.checked){put(BLOCK,null);put(TRY,null);}}}),
+      h("span",{},"ログインの期限が切れたら自動で更新する")),
     h("div",{class:"row wrap",style:"justify-content:flex-start"},
       btn("IDを保存",()=>{put(CIDK,inp.value.trim()||null);toast("保存しました");status();renderMain();},"sm"),
       btn(clientId()&&!token()?"ログインして同期":"今すぐ同期",()=>{if(clientId()&&token())sync();else login();},"sm pri")));
 }
 
-window.SWBSync={sync,schedule,status,login,settingsCard,fetchImage};
+window.SWBSync={sync,schedule,status,login,settingsCard,fetchImage,maybeRefresh,nav};
 SWB.hooks.change=()=>{status();schedule();};
 SWB.hooks.status=status;
 SWB.hooks.fetchImage=fetchImage;
 finishLogin();
-window.addEventListener("online",()=>{status();sync();});
+const resume=()=>maybeRefresh().then(r=>{if(!r)sync();});
+window.addEventListener("online",()=>{status();resume();});
 window.addEventListener("offline",status);
-document.addEventListener("visibilitychange",()=>{if(!document.hidden||meta.dirty)sync();});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)resume();else if(meta.dirty)sync();});
 setInterval(()=>{if(!document.hidden)sync();},60000);
-SWB.ready.then(()=>{status();sync();});
+/* 画面の描画が終わってから、タブを戻し、必要なら自動でログインを更新する */
+SWB.ready.then(()=>{status();setTimeout(()=>{restoreTab();status();resume();},300);});
 })();
