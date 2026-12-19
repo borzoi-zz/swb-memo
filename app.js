@@ -10,6 +10,10 @@ const cardsOf=x=>Array.isArray(x&&x.cards)?x.cards.filter(c=>typeof c==="string"
 const cnt=p=>Math.max(1,Number(p&&p.count)||1);
 const isOpen=p=>p.kind==="疑問"&&(p.status||"未解決")!=="解決済み";
 const STATUSES=["未解決","解決済み"];
+/* 気づきの範囲: general=全般 / matchup=対面特化（そのメモの相手クラス向け）。未設定は全般 */
+const scopeOf=p=>p&&p.scope==="matchup"?"matchup":"general";
+const scopeText=p=>scopeOf(p)==="matchup"?(p.oppClass?"vs "+p.oppClass+"専用":"対面特化"):"";
+const SCOPES=[["general","全般"],["matchup","対面特化"]];
 const TURNS=[["m","マリガン"],["early","序盤（～進化前）"],["mid","中盤（黄進化）"],["late","終盤（紫進化）"],["end","エンドゲーム"]];
 /* 区切りキー: ""=全体。旧データのターン数(1〜9,10+)は読み込み時に変換する */
 function normTurn(t){
@@ -32,7 +36,7 @@ function normTurns(o){
 }
 const turnLabel=t=>{const k=normTurn(t);const f=TURNS.find(x=>x[0]===k);return f?f[1]:"";};
 const S={base:"",shared:false,db:null,dl:null,assets:null,sample:null,sum:{},sumBusy:false,sumCtl:null,sumErr:"",fs:{set:"",oppClass:"",oppDeck:"",myDeck:"",tag:"",src:""},uid:null,decks:[],matches:[],videos:[],points:[],conf:{},tab:"home",memoType:"match",slow:false,err:"",
-  fm:{set:"",oppClass:"",oppDeck:"",tag:"",q:""},fp:{set:"",oppClass:"",oppDeck:"",myDeck:"",kind:"",status:"",tag:"",card:"",sort:"",q:""},sets:[],settings:[],cards:[],setSel:0,lastKind:"",pre:{set:"",myDeck:null,oppClass:""}};
+  fm:{set:"",oppClass:"",oppDeck:"",tag:"",q:""},fp:{set:"",oppClass:"",oppDeck:"",myDeck:"",kind:"",scope:"",status:"",tag:"",card:"",sort:"",q:""},sets:[],settings:[],cards:[],setSel:0,lastKind:"",pre:{set:"",myDeck:null,oppClass:""}};
 const COLS=["decks","matches","videos","points","sets","cards"];
 const SUBS=[...COLS,"settings"];
 
@@ -247,7 +251,7 @@ function pointCard(p){
   const q=p.kind==="疑問",open=isOpen(p);
   const v=p.sourceType==="video";
   return h("div",{class:"card"+(q&&!open?" done":"")},
-    h("div",{class:"row wrap"},h("span",{class:"badge k"},p.kind||"その他"),turnLabel(p.turn)?h("span",{class:"badge"},turnLabel(p.turn)):null,
+    h("div",{class:"row wrap"},h("span",{class:"badge k"},p.kind||"その他"),scopeText(p)?h("span",{class:"badge warn"},scopeText(p)):null,turnLabel(p.turn)?h("span",{class:"badge"},turnLabel(p.turn)):null,
       q?h("span",{class:"badge "+(open?"warn":"ok")},open?"未解決":"解決済み"):null,habitBadge(p),
       h("span",{class:"sp"}),h("span",{class:"mute"},setLabel(setOf(p))+" "+(v?"動画 ":"対戦 ")+(p.date||""))),
     h("div",{class:"vs"},classChip(p.myClass,p.myDeckId),h("span",{class:"mute"},"vs"),classChip(p.oppClass,p.oppDeckId)),
@@ -362,7 +366,7 @@ function sectionText(sec){
     if(e.flow)lines.push((m?"展開: ":"配信者の動き: ")+cut(e.flow));
     if(e.refl)lines.push((m?"反省: ":"気づき: ")+cut(e.refl));
     e.points.forEach(p=>{
-      const cs=cardsOf(p).length?"［カード: "+cardsOf(p).join("、")+"］":"";
+      const cs=(scopeOf(p)==="matchup"?"［"+(scopeText(p)||"対面特化")+"］":"")+(cardsOf(p).length?"［カード: "+cardsOf(p).join("、")+"］":"");
       if(isFull(p.kind))lines.push(p.kind+(p.kind==="疑問"?"（"+(p.status||"未解決")+"）":"")+cs+": "+(p.note?"メモ="+cut(p.note)+" / ":"")+"場面="+cut(p.situation)+" / "+(m?"自分の選択=":"配信者の操作=")+cut(p.choice)+" / "+(m?"別の選択肢=":"自分ならどうする=")+cut(p.alternative)+" / 結論="+cut(p.conclusion));
       else lines.push(p.kind+cs+": "+cut(p.note)+(p.kind==="癖・ミス"?"（"+cnt(p)+"回）":""));
     });
@@ -461,6 +465,7 @@ function viewPoints(m){
     sel([["","相手デッキ: すべて"],...deckOptions(f.oppClass,f.set)],f.oppDeck,v=>{f.oppDeck=v;renderMain();}),
     sel([["","自分のデッキ: すべて"],...deckOptions("",f.set)],f.myDeck,v=>{f.myDeck=v;renderMain();}),
     sel([["","種類: すべて"],...KINDS.map(k=>[k,k])],f.kind,v=>{f.kind=v;renderMain();}),
+    sel([["","範囲: すべて"],...SCOPES],f.scope,v=>{f.scope=v;renderMain();}),
     sel([["","カード: すべて"],...allCards().map(c=>[c.name,c.name+"（"+c.n+"）"])],f.card,v=>{f.card=v;renderMain();}),
     sel([["","タグ: すべて"],...allTags().map(t=>[t,t])],f.tag,v=>{f.tag=v;renderMain();}),
     h("input",{type:"search",id:"kw",placeholder:"キーワード検索",value:f.q,oninput:e=>{f.q=e.target.value;renderPointsList();}})));
@@ -476,6 +481,7 @@ function renderPointsList(){
     if(f.oppDeck&&p.oppDeckId!==f.oppDeck)return false;
     if(f.myDeck&&p.myDeckId!==f.myDeck)return false;
     if(f.kind&&p.kind!==f.kind)return false;
+    if(f.scope&&scopeOf(p)!==f.scope)return false;
     if(f.status&&!(p.kind==="疑問"&&(p.status||"未解決")===f.status))return false;
     if(f.card&&!cardsOf(p).includes(f.card))return false;
     if(f.tag&&!tagsOf(p).includes(f.tag))return false;
@@ -491,7 +497,7 @@ function renderPointsList(){
 function preItem(p){
   return h("div",{class:"ent"},
     h("div",{class:"row wrap"},habitBadge(p),turnLabel(p.turn)?h("span",{class:"badge"},turnLabel(p.turn)):null,
-      p.oppClass?h("span",{class:"badge"},"vs "+p.oppClass):null,h("span",{class:"sp"}),h("span",{class:"mute"},p.date||"")),
+      scopeText(p)?h("span",{class:"badge warn"},scopeText(p)):(p.oppClass?h("span",{class:"badge"},"vs "+p.oppClass):null),h("span",{class:"sp"}),h("span",{class:"mute"},p.date||"")),
     pointBody(p,p.sourceType==="video"),
     h("div",{class:"row wrap",style:"margin-top:6px"},p.kind==="癖・ミス"?againBtn(p):null,openSrcBtn(p)));
 }
@@ -501,7 +507,7 @@ function viewPre(m){
   const dk=deckById(defaults().myDeckId);
   const deck=f.myDeck===null?(dk&&String(setOf(dk))===set?dk.id:""):f.myDeck;
   m.append(h("h1",{},"試合前に見る"),
-    h("div",{class:"mute",style:"margin-bottom:10px"},"自分のデッキの癖・ミスとカードの使いどころを確認します。相手クラスを選ぶと、相手の脅威と勝ち筋も出ます。"),
+    h("div",{class:"mute",style:"margin-bottom:10px"},"自分のデッキの癖・ミスとカードの使いどころを確認します。相手クラスを選ぶと、その相手向けの気づき・相手の脅威・勝ち筋も出て、他クラス向けの対面特化は隠れます。"),
     h("div",{class:"grid"},
       sel(setOpts(),set,v=>{f.set=v;f.myDeck="";renderMain();}),
       sel([["","（デッキ未選択）"],...deckOptions("",set)],deck,v=>{f.myDeck=v;renderMain();}),
@@ -518,7 +524,8 @@ function viewPre(m){
   };
   if(!deck)m.append(h("div",{class:"empty"},"デッキを選ぶと、癖・ミスとカードの使いどころが表示されます。"));
   else{
-    const mine=inSet.filter(p=>p.myDeckId===deck);
+    /* 相手クラスを選んだら、他クラス向けの対面特化は隠す。未選択なら全部出す */
+    const mine=inSet.filter(p=>p.myDeckId===deck&&(!f.oppClass||scopeOf(p)==="general"||p.oppClass===f.oppClass));
     section("癖・ミス",mine.filter(p=>p.kind==="癖・ミス").sort((a,b)=>cnt(b)-cnt(a)||String(b.lastAt||"").localeCompare(String(a.lastAt||""))),"このデッキの癖・ミスはまだありません");
     section("カードの使いどころ",mine.filter(p=>p.kind==="カードの使いどころ"),"このデッキのカードの使いどころはまだありません",true);
   }
@@ -833,7 +840,7 @@ function openEditor2(type,id,focusPid,seed,draft){
   const openSet=new Set();
   const removed=[];
   if(seed&&Array.isArray(seed.points))seed.points.forEach(sp=>{
-    pts.push(Object.assign({id:colRef("points").doc().id,_old:false,kind:"疑問",turn:"",note:"",cards:[],count:1,lastAt:"",situation:"",choice:"",alternative:"",conclusion:"",status:"未解決",tags:[],images:[],createdAt:Date.now()},sp));
+    pts.push(Object.assign({id:colRef("points").doc().id,_old:false,kind:"疑問",scope:"general",turn:"",note:"",cards:[],count:1,lastAt:"",situation:"",choice:"",alternative:"",conclusion:"",status:"未解決",tags:[],images:[],createdAt:Date.now()},sp));
     if(sp.turn)openSet.add(sp.turn);});
   let dirty=!!(seed&&seed.points&&seed.points.length),saving=false;
   let dt=null;
@@ -941,6 +948,8 @@ function openEditor2(type,id,focusPid,seed,draft){
         ptf("結論・学び","conclusion",3)]
         :ptf("一言メモ","note",2),
       h("div",{class:"f"},h("span",{class:"lb"},"カード名（任意）"),cardEditor(p.cards,mark)),
+      field("範囲",seg(SCOPES,scopeOf(p),x=>{p.scope=x;mark();drawPts();})),
+      scopeOf(p)==="matchup"?h("div",{class:"mute",style:"margin:-4px 0 8px"},d.oppClass?"相手クラス「"+d.oppClass+"」向けの気づきとして記録します。":"このメモの「相手クラス」を選ぶと、その相手向けとして記録されます。"):null,
       habit,
       p.kind==="疑問"?field("状態",seg(STATUSES.map(s=>[s,s]),p.status,x=>{p.status=x;mark();drawPts();})):null,
       field("区切り",sel([["","全体"],...TURNS],p.turn||"",x=>{p.turn=x;if(x)openSet.add(x);mark();drawPts();})),
@@ -957,7 +966,7 @@ function openEditor2(type,id,focusPid,seed,draft){
   }
   function addPoint(turnKey,silent){
     const k=kinds.includes(S.lastKind)?S.lastKind:kinds[0];
-    const np={id:colRef("points").doc().id,_old:false,kind:k,turn:turnKey||"",note:"",cards:[],count:1,lastAt:"",situation:"",choice:"",alternative:"",conclusion:"",status:"未解決",tags:[],images:[],createdAt:Date.now()};
+    const np={id:colRef("points").doc().id,_old:false,kind:k,scope:"general",turn:turnKey||"",note:"",cards:[],count:1,lastAt:"",situation:"",choice:"",alternative:"",conclusion:"",status:"未解決",tags:[],images:[],createdAt:Date.now()};
     pts.push(np);if(turnKey)openSet.add(turnKey);
     if(!silent)mark();drawPts();focusPoint(np.id);
   }
@@ -1003,7 +1012,7 @@ function openEditor2(type,id,focusPid,seed,draft){
         if(![p.note,p.situation,p.choice,p.alternative,p.conclusion].join("").trim()&&!(p.images||[]).length&&!(p.cards||[]).length){if(p._old)removed.push(p.id);continue;}
         const habit=p.kind==="癖・ミス";
         for(const c of (p.cards||[])){if(!S.cards.some(x=>x.name===c)){const cr=colRef("cards").doc();S.cards.push({id:cr.id,name:c});await cr.set({name:c,createdAt:now});}}
-        await colRef("points").doc(p.id).set({sourceType:type,sourceId:ref.id,kind:p.kind,turn:p.turn||"",note:p.note||"",cards:p.cards||[],
+        await colRef("points").doc(p.id).set({sourceType:type,sourceId:ref.id,kind:p.kind,scope:scopeOf(p),turn:p.turn||"",note:p.note||"",cards:p.cards||[],
           count:habit?cnt(p):0,lastAt:habit?(p.lastAt||doc.date):"",
           situation:p.situation||"",choice:p.choice||"",
           alternative:p.alternative||"",conclusion:p.conclusion||"",status:p.status||"未解決",tags:p.tags,images:p.images||[],

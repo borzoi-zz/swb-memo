@@ -1,6 +1,6 @@
 // 圏外でも起動できるように、アプリ本体を端末に保存する。
 // 保存済みの版をすぐ表示し、裏で最新版を取得する（更新は次回起動時に反映）
-const CACHE = 'swb-shell-v2';
+const CACHE = 'swb-shell-v3';
 const FILES = ['./', 'index.html', 'app.js', 'local.js', 'sync.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
