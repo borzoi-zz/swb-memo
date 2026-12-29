@@ -1,10 +1,15 @@
 "use strict";
 const CLASSES=["エルフ","ロイヤル","ウィッチ","ドラゴン","ナイトメア","ビショップ","ネメシス"];
-const KINDS_M=["疑問","癖・ミス","カードの使いどころ","勝ち筋","相手の脅威"];
+const KINDS_M=["疑問","癖・ミス","カードの使いどころ","勝ち筋","相手の脅威","大局観"];
 const KINDS_V=[...KINDS_M,"配信者との差"];
 const KINDS=[...KINDS_V,"その他"];
 const FULL_KINDS=["疑問","配信者との差","その他"];
 const isFull=k=>FULL_KINDS.includes(k);
+/* 大局観: 段階ごとの考え方を p.big に持つ。備考は p.note。試合全体の気づきなので区切りは付けない */
+const BIG="大局観";
+const BIG_FIELDS=[["m","マリガン"],["early","序盤"],["mid","中盤"],["late","終盤"],["end","エンドゲーム"]];
+const bigVals=p=>BIG_FIELDS.map(([k])=>(p.big&&p.big[k])||"");
+const bigRows=p=>BIG_FIELDS.map(([k,l])=>[l,(p.big&&p.big[k])||""]).filter(([,v])=>v.trim());
 const normKind=k=>k==="悩んだ"?"疑問":(KINDS.includes(k)?k:"その他");
 const cardsOf=x=>Array.isArray(x&&x.cards)?x.cards.filter(c=>typeof c==="string"&&c.trim()):[];
 const cnt=p=>Math.max(1,Number(p&&p.count)||1);
@@ -236,7 +241,8 @@ function pointBody(p,v){
   return [
     full?[fieldRow("場面・盤面",p.situation),fieldRow(v?"配信者の操作":"自分の選択",p.choice),
       fieldRow(v?"自分ならどうする／違い":"別の選択肢",p.alternative),fieldRow("結論・学び",p.conclusion)]:null,
-    fieldRow(full?"メモ":"一言メモ",p.note),
+    p.kind===BIG?bigRows(p).map(([l,t])=>fieldRow(l,t)):null,
+    fieldRow(p.kind===BIG?"備考":full?"メモ":"一言メモ",p.note),
     cardsOf(p).length?h("div",{class:"chips"},cardsOf(p).map(c=>h("button",{type:"button",class:"chip",title:"このカードで絞り込む",onclick:()=>goCard(c)},"🃏 "+c))):null];
 }
 async function again(p,b){
@@ -368,6 +374,7 @@ function sectionText(sec){
     e.points.forEach(p=>{
       const cs=(scopeOf(p)==="matchup"?"［"+(scopeText(p)||"対面特化")+"］":"")+(cardsOf(p).length?"［カード: "+cardsOf(p).join("、")+"］":"");
       if(isFull(p.kind))lines.push(p.kind+(p.kind==="疑問"?"（"+(p.status||"未解決")+"）":"")+cs+": "+(p.note?"メモ="+cut(p.note)+" / ":"")+"場面="+cut(p.situation)+" / "+(m?"自分の選択=":"配信者の操作=")+cut(p.choice)+" / "+(m?"別の選択肢=":"自分ならどうする=")+cut(p.alternative)+" / 結論="+cut(p.conclusion));
+      else if(p.kind===BIG)lines.push(p.kind+cs+": "+[...bigRows(p),["備考",p.note||""]].filter(([,t])=>t.trim()).map(([l,t])=>l+"="+cut(t)).join(" / "));
       else lines.push(p.kind+cs+": "+cut(p.note)+(p.kind==="癖・ミス"?"（"+cnt(p)+"回）":""));
     });
     return "【"+(m?"対戦メモ":"動画視聴メモ")+" "+e.date+" "+e.label+(e.myDeck||e.oppDeck?"（"+e.myDeck+" vs "+e.oppDeck+"）":"")+"】\n"+lines.join("\n");
@@ -485,7 +492,7 @@ function renderPointsList(){
     if(f.status&&!(p.kind==="疑問"&&(p.status||"未解決")===f.status))return false;
     if(f.card&&!cardsOf(p).includes(f.card))return false;
     if(f.tag&&!tagsOf(p).includes(f.tag))return false;
-    if(q&&![p.note,p.situation,p.choice,p.alternative,p.conclusion,...cardsOf(p),...tagsOf(p),deckLabel(p.myDeckId),deckLabel(p.oppDeckId)].join(" ").toLowerCase().includes(q))return false;
+    if(q&&![p.note,...bigVals(p),p.situation,p.choice,p.alternative,p.conclusion,...cardsOf(p),...tagsOf(p),deckLabel(p.myDeckId),deckLabel(p.oppDeckId)].join(" ").toLowerCase().includes(q))return false;
     return true;}).sort((a,b)=>{
     if(f.sort==="count"){const ca=a.kind==="癖・ミス"?cnt(a):0,cb=b.kind==="癖・ミス"?cnt(b):0;if(ca!==cb)return cb-ca;
       const la=String(a.lastAt||"");const lb=String(b.lastAt||"");if(la!==lb)return lb.localeCompare(la);}
@@ -507,7 +514,7 @@ function viewPre(m){
   const dk=deckById(defaults().myDeckId);
   const deck=f.myDeck===null?(dk&&String(setOf(dk))===set?dk.id:""):f.myDeck;
   m.append(h("h1",{},"試合前に見る"),
-    h("div",{class:"mute",style:"margin-bottom:10px"},"自分のデッキの癖・ミスとカードの使いどころを確認します。相手クラスを選ぶと、その相手向けの気づき・相手の脅威・勝ち筋も出て、他クラス向けの対面特化は隠れます。"),
+    h("div",{class:"mute",style:"margin-bottom:10px"},"自分のデッキの大局観・癖・ミス・カードの使いどころを確認します。相手クラスを選ぶと、その相手向けの気づき・相手の脅威・勝ち筋も出て、他クラス向けの対面特化は隠れます。"),
     h("div",{class:"grid"},
       sel(setOpts(),set,v=>{f.set=v;f.myDeck="";renderMain();}),
       sel([["","（デッキ未選択）"],...deckOptions("",set)],deck,v=>{f.myDeck=v;renderMain();}),
@@ -522,10 +529,11 @@ function viewPre(m){
     Object.keys(g).sort((a,b)=>g[b].length-g[a].length||a.localeCompare(b)).forEach(c=>
       m.append(h("div",{class:"card"},h("b",{},"🃏 "+c),g[c].map(preItem))));
   };
-  if(!deck)m.append(h("div",{class:"empty"},"デッキを選ぶと、癖・ミスとカードの使いどころが表示されます。"));
+  if(!deck)m.append(h("div",{class:"empty"},"デッキを選ぶと、大局観・癖・ミス・カードの使いどころが表示されます。"));
   else{
     /* 相手クラスを選んだら、他クラス向けの対面特化は隠す。未選択なら全部出す */
     const mine=inSet.filter(p=>p.myDeckId===deck&&(!f.oppClass||scopeOf(p)==="general"||p.oppClass===f.oppClass));
+    section("大局観",mine.filter(p=>p.kind===BIG),"このデッキの大局観はまだありません");
     section("癖・ミス",mine.filter(p=>p.kind==="癖・ミス").sort((a,b)=>cnt(b)-cnt(a)||String(b.lastAt||"").localeCompare(String(a.lastAt||""))),"このデッキの癖・ミスはまだありません");
     section("カードの使いどころ",mine.filter(p=>p.kind==="カードの使いどころ"),"このデッキのカードの使いどころはまだありません",true);
   }
@@ -756,7 +764,7 @@ function openImportNotes(){
     const ta=h("textarea",{rows:10,placeholder:"メモ帳に書いた内容を貼り付けてください。\n例:\n・ランペイジはマリガンでキープするのか？\n・怪腕はもっときつい盤面に打ちたい\n・セザールがつくと面倒",style:"font-size:15px"});
     const typeBox=h("div");
     const err=h("div",{class:"banner err hide"});
-    const kinds=()=>type==="match"?KINDS_M:KINDS_V;
+    const kinds=()=>(type==="match"?KINDS_M:KINDS_V).filter(k=>k!==BIG);
     const drawType=()=>typeBox.replaceChildren(seg([["match","対戦メモにする"],["video","動画メモにする"]],type,v=>{type=v;drawType();}));
     drawType();
     const go=h("button",{type:"button",class:"btn pri",onclick:run},S.sample?"取り込む（Claudeで分類）":"取り込む");
@@ -929,7 +937,8 @@ function openEditor2(type,id,focusPid,seed,draft){
     const v=!isM,full=isFull(p.kind);
     const ptf=(label,key,rows)=>field(label,h("textarea",{rows,value:p[key]||"",oninput:e=>{p[key]=e.target.value;}}));
     const ib=imageField(p.images,mark);
-    const opts=kinds.includes(p.kind)?kinds:[...kinds,p.kind];
+    const usable=p.turn?kinds.filter(k=>k!==BIG):kinds;
+    const opts=usable.includes(p.kind)?usable:[...usable,p.kind];
     const kindRow=h("div",{class:"chips kinds",role:"group","aria-label":"種類"},opts.map(k=>h("button",{type:"button",class:"chip"+(k===p.kind?" on":""),"aria-pressed":k===p.kind?"true":"false",onclick:()=>{
       if(k===p.kind)return;
       if(isFull(k)&&!isFull(p.kind)&&p.note&&!p.situation){p.situation=p.note;p.note="";}
@@ -946,13 +955,14 @@ function openEditor2(type,id,focusPid,seed,draft){
         ptf(v?"配信者の操作":"自分の選択","choice",3),
         ptf(v?"自分ならどうする／違い":"別の選択肢（こうすればよかった等）","alternative",3),
         ptf("結論・学び","conclusion",3)]
+        :p.kind===BIG?[...BIG_FIELDS.map(([k,l])=>field(l,h("textarea",{rows:2,"data-big":k,value:(p.big&&p.big[k])||"",oninput:e=>{(p.big=p.big||{})[k]=e.target.value;}}))),ptf("備考","note",2)]
         :ptf("一言メモ","note",2),
       h("div",{class:"f"},h("span",{class:"lb"},"カード名（任意）"),cardEditor(p.cards,mark)),
       field("範囲",seg(SCOPES,scopeOf(p),x=>{p.scope=x;mark();drawPts();})),
       scopeOf(p)==="matchup"?h("div",{class:"mute",style:"margin:-4px 0 8px"},d.oppClass?"相手クラス「"+d.oppClass+"」向けの気づきとして記録します。":"このメモの「相手クラス」を選ぶと、その相手向けとして記録されます。"):null,
       habit,
       p.kind==="疑問"?field("状態",seg(STATUSES.map(s=>[s,s]),p.status,x=>{p.status=x;mark();drawPts();})):null,
-      field("区切り",sel([["","全体"],...TURNS],p.turn||"",x=>{p.turn=x;if(x)openSet.add(x);mark();drawPts();})),
+      p.kind===BIG&&!p.turn?null:field("区切り",sel([["","全体"],...TURNS],p.turn||"",x=>{p.turn=x;if(x)openSet.add(x);mark();drawPts();})),
       ib?h("div",{class:"f"},h("span",{class:"lb"},"スクリーンショット"),ib):null,
       h("div",{class:"f"},h("span",{class:"lb"},"タグ"),tagEditor(p.tags,mark)));
     withPaste(card,ib);
@@ -965,7 +975,7 @@ function openEditor2(type,id,focusPid,seed,draft){
     el.scrollIntoView({behavior:"smooth",block:"nearest"});
   }
   function addPoint(turnKey,silent){
-    const k=kinds.includes(S.lastKind)?S.lastKind:kinds[0];
+    const k=kinds.includes(S.lastKind)&&!(turnKey&&S.lastKind===BIG)?S.lastKind:kinds[0];
     const np={id:colRef("points").doc().id,_old:false,kind:k,scope:"general",turn:turnKey||"",note:"",cards:[],count:1,lastAt:"",situation:"",choice:"",alternative:"",conclusion:"",status:"未解決",tags:[],images:[],createdAt:Date.now()};
     pts.push(np);if(turnKey)openSet.add(turnKey);
     if(!silent)mark();drawPts();focusPoint(np.id);
@@ -1009,10 +1019,10 @@ function openEditor2(type,id,focusPid,seed,draft){
       await ref.set(doc);
       let order=0;
       for(const p of pts){
-        if(![p.note,p.situation,p.choice,p.alternative,p.conclusion].join("").trim()&&!(p.images||[]).length&&!(p.cards||[]).length){if(p._old)removed.push(p.id);continue;}
+        if(![p.note,...bigVals(p),p.situation,p.choice,p.alternative,p.conclusion].join("").trim()&&!(p.images||[]).length&&!(p.cards||[]).length){if(p._old)removed.push(p.id);continue;}
         const habit=p.kind==="癖・ミス";
         for(const c of (p.cards||[])){if(!S.cards.some(x=>x.name===c)){const cr=colRef("cards").doc();S.cards.push({id:cr.id,name:c});await cr.set({name:c,createdAt:now});}}
-        await colRef("points").doc(p.id).set({sourceType:type,sourceId:ref.id,kind:p.kind,scope:scopeOf(p),turn:p.turn||"",note:p.note||"",cards:p.cards||[],
+        await colRef("points").doc(p.id).set({sourceType:type,sourceId:ref.id,kind:p.kind,scope:scopeOf(p),turn:p.turn||"",note:p.note||"",big:p.big||{},cards:p.cards||[],
           count:habit?cnt(p):0,lastAt:habit?(p.lastAt||doc.date):"",
           situation:p.situation||"",choice:p.choice||"",
           alternative:p.alternative||"",conclusion:p.conclusion||"",status:p.status||"未解決",tags:p.tags,images:p.images||[],
