@@ -40,9 +40,9 @@ function normTurns(o){
   return r;
 }
 const turnLabel=t=>{const k=normTurn(t);const f=TURNS.find(x=>x[0]===k);return f?f[1]:"";};
-const S={base:"",shared:false,db:null,dl:null,assets:null,sample:null,sum:{},sumBusy:false,sumCtl:null,sumErr:"",fs:{set:"",oppClass:"",oppDeck:"",myDeck:"",tag:"",src:""},uid:null,decks:[],matches:[],videos:[],points:[],conf:{},tab:"home",memoType:"match",slow:false,err:"",
-  fm:{set:"",oppClass:"",oppDeck:"",tag:"",q:""},fp:{set:"",oppClass:"",oppDeck:"",myDeck:"",kind:"",scope:"",status:"",tag:"",card:"",sort:"",q:""},sets:[],settings:[],cards:[],setSel:0,lastKind:"",pre:{set:"",myDeck:null,oppClass:""}};
-const COLS=["decks","matches","videos","points","sets","cards"];
+const S={base:"",shared:false,db:null,dl:null,assets:null,sample:null,sumBusy:false,sumErr:"",sumNote:"",sumSplit:"",summaries:[],sv:{set:"",deck:null,opp:"general"},uid:null,decks:[],matches:[],videos:[],points:[],conf:{},tab:"home",memoType:"match",slow:false,err:"",
+  fm:{set:"",oppClass:"",oppDeck:"",tag:"",q:""},fp:{set:"",oppClass:"",oppDeck:"",myDeck:"",kind:"",scope:"",status:"",tag:"",card:"",sort:"",q:""},sets:[],settings:[],cards:[],setSel:0,lastKind:""};
+const COLS=["decks","matches","videos","points","sets","cards","summaries"];
 const SUBS=[...COLS,"settings"];
 
 function h(tag,props,...kids){
@@ -332,54 +332,6 @@ function renderMemoList(){
 /* ---------- 画面: まとめ（統合ビュー） ---------- */
 const cut=(s,n)=>String(s||"").replace(/\s+/g," ").trim().slice(0,n||500);
 const hashStr=s=>{let x=5381;for(let i=0;i<s.length;i++)x=((x<<5)+x+s.charCodeAt(i))|0;return String(x);};
-function sectionData(){
-  const f=S.fs;
-  const okMemo=x=>{
-    if(f.set&&String(setOf(x))!==f.set)return false;
-    /* クラス・デッキ未選択で登録したメモも含める */
-    if(f.oppClass&&x.oppClass&&x.oppClass!==f.oppClass)return false;
-    if(f.oppDeck&&x.oppDeckId&&x.oppDeckId!==f.oppDeck)return false;
-    if(f.myDeck&&x.myDeckId&&x.myDeckId!==f.myDeck)return false;
-    if(f.tag&&!tagsOf(x).includes(f.tag))return false;
-    return true;};
-  const items=[];
-  if(f.src!=="video")S.matches.filter(okMemo).forEach(x=>items.push(["match",x]));
-  if(f.src!=="match")S.videos.filter(okMemo).forEach(x=>items.push(["video",x]));
-  items.sort((a,b)=>byDate(a[1],b[1]));
-  const secs=[...TURNS.map(([k,l])=>({key:k,label:l,entries:[]})),{key:"all",label:"全体のメモ",entries:[]}];
-  const by={};secs.forEach(s=>{by[s.key]=s;});
-  for(const [type,x] of items){
-    const label=setLabel(setOf(x))+" "+(x.myClass||"?")+" vs "+(x.oppClass||"?")+(type==="video"&&x.title?"「"+x.title+"」":"");
-    const base={type,id:x.id,date:x.date||"",label,myDeck:deckLabel(x.myDeckId),oppDeck:deckLabel(x.oppDeckId)};
-    const pts=S.points.filter(p=>p.sourceType===type&&p.sourceId===x.id).sort((a,b)=>(a.order||0)-(b.order||0));
-    const turns=normTurns(x.turns);
-    for(const [k] of TURNS){
-      const t=turns[k]||{};const mine=pts.filter(p=>normTurn(p.turn)===k);
-      const imgs=Array.isArray(t.imgs)?t.imgs.filter(validBlob):[];
-      if(!(t.flow||t.refl||mine.length||imgs.length))continue;
-      by[k].entries.push(Object.assign({},base,{flow:t.flow||"",refl:t.refl||"",points:mine,imgs}));
-    }
-    const loose=pts.filter(p=>!normTurn(p.turn));
-    const flow=type==="match"?x.flow:x.memo,refl=type==="match"?x.reflection:"",imgs=imgsOf(x);
-    if(flow||refl||loose.length||imgs.length)by.all.entries.push(Object.assign({},base,{flow:flow||"",refl:refl||"",points:loose,imgs}));
-  }
-  return secs;
-}
-function sectionText(sec){
-  return sec.entries.map(e=>{
-    const m=e.type==="match";
-    const lines=[];
-    if(e.flow)lines.push((m?"展開: ":"配信者の動き: ")+cut(e.flow));
-    if(e.refl)lines.push((m?"反省: ":"気づき: ")+cut(e.refl));
-    e.points.forEach(p=>{
-      const cs=(scopeOf(p)==="matchup"?"［"+(scopeText(p)||"対面特化")+"］":"")+(cardsOf(p).length?"［カード: "+cardsOf(p).join("、")+"］":"");
-      if(isFull(p.kind))lines.push(p.kind+(p.kind==="疑問"?"（"+(p.status||"未解決")+"）":"")+cs+": "+(p.note?"メモ="+cut(p.note)+" / ":"")+"場面="+cut(p.situation)+" / "+(m?"自分の選択=":"配信者の操作=")+cut(p.choice)+" / "+(m?"別の選択肢=":"自分ならどうする=")+cut(p.alternative)+" / 結論="+cut(p.conclusion));
-      else if(p.kind===BIG)lines.push(p.kind+cs+": "+[...bigRows(p),["備考",p.note||""]].filter(([,t])=>t.trim()).map(([l,t])=>l+"="+cut(t)).join(" / "));
-      else lines.push(p.kind+cs+": "+cut(p.note)+(p.kind==="癖・ミス"?"（"+cnt(p)+"回）":""));
-    });
-    return "【"+(m?"対戦メモ":"動画視聴メモ")+" "+e.date+" "+e.label+(e.myDeck||e.oppDeck?"（"+e.myDeck+" vs "+e.oppDeck+"）":"")+"】\n"+lines.join("\n");
-  }).join("\n\n").slice(0,20000);
-}
 function sampleErrMsg(e){
   const c=e&&e.code;
   if(c==="not_granted")return "Claudeの利用が許可されていないため、要約できません。";
@@ -389,75 +341,167 @@ function sampleErrMsg(e){
   if(c==="invalid_json")return "要約の形式が不正でした。もう一度試してください。";
   return "要約に失敗しました"+(c?"（"+c+"）":"")+"。もう一度試してください。";
 }
-async function summarize(keys){
-  if(!S.sample||S.sumBusy)return;
-  const secs=sectionData().filter(s=>s.entries.length&&(!keys||keys.includes(s.key)));
-  if(!secs.length){toast("要約する内容がありません");return;}
-  const payload=secs.map(s=>({key:s.key,section:s.label,memos:sectionText(s)}));
-  const prompt="あなたはカードゲーム「シャドウバース ワールズビヨンド」のプレイ記録を整理するアシスタントです。以下は、場面別（マリガン、序盤（進化前まで）、中盤（黄進化）、終盤（紫進化）、エンドゲーム、全体のメモ）に分類された、プレイヤー本人の対戦メモと動画視聴メモです。\n\n"+
-    "各セクションごとに、複数のメモの内容を統合して日本語で要約してください。\n"+
-    "- 重複する内容はまとめ、共通する傾向や繰り返し出てくる悩みを優先する\n"+
-    "- 対戦メモ（自分のプレイ）と動画メモ（配信者のプレイ）で判断が違う点があれば「配信者との差」として明記する\n"+
-    "- 疑問（答えが出ていない判断）のうち未解決のものは残す。解決済みのものは結論を一言で添える\n"+
-    "- 癖・ミスは回数が多いものを優先し、カードの使いどころ・勝ち筋・相手の脅威はカード名を添えてまとめる\n"+
-    "- 箇条書き（「・」で始める）で最大5行、1行は60文字程度まで\n"+
-    "- メモに書かれていない内容を推測で足さない\n\n"+
-    "出力はJSONのみ: {\"sections\":{\"<key>\":\"要約テキスト\"}}。keyは入力のkeyをそのまま使うこと。\n\n入力:\n"+JSON.stringify(payload);
-  const ctl=new AbortController();
-  S.sumBusy=true;S.sumCtl=ctl;S.sumErr="";renderMain();
+/* ---------- 要約（弾×自分のデッキごとに保存） ---------- */
+const GEN="general";
+const PHASE_KEYS=[...TURNS,["all","全体"]];
+const KIND_KEYS=[["big","大局観","大局観"],["habit","癖・ミス","癖・ミス"],["card","カードの使いどころ","カードの使いどころ"],["win","勝ち筋","勝ち筋"],["threat","相手の脅威","相手の脅威"],["answer","解決済みの結論","解決済みの結論"]];
+const SUM_KEYS=[...PHASE_KEYS.map(x=>x[0]),...KIND_KEYS.map(x=>x[0])];
+const PROMPT_MAX=40000;
+const targetName=t=>t===GEN?"全般":"vs "+t;
+const sumId=(set,deck)=>"sum_s"+set+"_"+deck;
+const sumDoc=(set,deck)=>(S.summaries||[]).find(d=>d.id===sumId(set,deck))||null;
+
+function pointText(p){
+  const parts=[];
+  const add=(l,t)=>{if(String(t||"").trim())parts.push((l?l+"=":"")+cut(t));};
+  if(isFull(p.kind)){add("場面",p.situation);add("選択",p.choice);add("別の選択肢",p.alternative);add("結論",p.conclusion);add("メモ",p.note);}
+  else if(p.kind===BIG){bigRows(p).forEach(([l,t])=>add(l,t));add("備考",p.note);}
+  else add("",p.note);
+  if(cardsOf(p).length)parts.push("カード="+cardsOf(p).join("、"));
+  if(parts.length&&p.kind==="癖・ミス")parts.push("回数="+cnt(p));
+  return parts.join(" / ");
+}
+/* 要約の材料。deck は自分のデッキID（"none"=デッキ未選択）。未解決の疑問は入れない */
+function sumItems(set,deck){
+  const out=[],my=x=>(x.myDeckId||"none")===deck,inSet=x=>String(setOf(x))===String(set);
+  const push=(key,target,phase,kind,text)=>out.push({key,target,phase,kind,text});
+  [["match",S.matches],["video",S.videos]].forEach(([type,list])=>list.filter(x=>inSet(x)&&my(x)).forEach(x=>{
+    const m=type==="match",target=x.oppClass||GEN,turns=normTurns(x.turns);
+    const add=(phase,a,b)=>{const t=[a?(m?"展開=":"配信者の動き=")+cut(a):"",b?(m?"反省=":"気づき=")+cut(b):""].filter(Boolean).join(" / ");
+      if(t)push("m:"+x.id+":"+phase,target,phase,"メモ本文",t);};
+    TURNS.forEach(([k])=>{const t=turns[k]||{};add(k,t.flow,t.refl);});
+    add("all",m?x.flow:x.memo,m?x.reflection:"");
+  }));
+  S.points.filter(inSet).forEach(p=>{
+    const threat=p.kind==="相手の脅威";
+    if(isOpen(p)||!(my(p)||threat))return;
+    const text=pointText(p);if(!text)return;
+    const kind=p.kind==="疑問"?"解決済みの結論":p.kind;
+    const target=scopeOf(p)==="matchup"&&p.oppClass?p.oppClass:GEN;
+    const phase=my(p)?(normTurn(p.turn)||"all"):"";   /* 他のデッキの脅威は、場面別には入れない */
+    push("p:"+p.id,target,phase,kind,text);
+    /* 全般の脅威も、その相手を選んだときに出るようにする（場面別は全般側だけ） */
+    if(threat&&target===GEN&&p.oppClass)push("p:"+p.id,p.oppClass,"",kind,text);
+  });
+  return out;
+}
+function srcOf(items){const o={};items.forEach(i=>{o[i.key]=hashStr((o[i.key]||"")+i.phase+i.kind+i.text);});return o;}
+/* 要約に入っていない（追加・変更・削除された）件数 */
+function staleCount(items,doc,targets){
+  const keys=new Set();
+  targets.forEach(t=>{
+    const now=srcOf(items.filter(i=>i.target===t)),old=(doc&&doc.targets&&doc.targets[t]&&doc.targets[t].src)||{};
+    new Set([...Object.keys(now),...Object.keys(old)]).forEach(k=>{if(now[k]!==old[k])keys.add(k);});
+  });
+  return keys.size;
+}
+function buildPrompt(items,targets){
+  const input=targets.map(t=>({target:t,notes:items.filter(i=>i.target===t).map(i=>({phase:i.phase,kind:i.kind,text:i.text}))}));
+  return "あなたはカードゲーム「シャドウバース ワールズビヨンド」のプレイ記録を整理するアシスタントです。以下はプレイヤー本人のメモを、対象(target)ごとに分けたものです。target の general は全ての相手に使える内容、クラス名はその相手との対戦向けの内容です。\n\n"+
+    "targetごとに、次の2通りの切り口で日本語の要約を作ってください。\n"+
+    "1) 場面別: phase が一致するメモをまとめる。キーは "+PHASE_KEYS.map(([k,l])=>k+"("+l+")").join("、")+"。phase が空のメモは場面別に入れない\n"+
+    "2) 種類別: kind が一致するメモをまとめる。キーは "+KIND_KEYS.map(([k,,kind])=>k+"("+kind+")").join("、")+"\n"+
+    "ルール:\n- 該当するメモがないキーは出力しない\n- 重複する内容はまとめ、繰り返し出てくるものや回数の多い癖・ミスを先にする\n- カード名は省略せずに残す\n- 各キーは「・」で始める箇条書きで最大5行、1行は60文字程度まで\n- 大局観は段階（マリガン〜エンドゲーム）の流れが分かるようにまとめる\n- メモに書かれていない内容を推測で足さない\n- target をまたいで内容を混ぜない\n\n"+
+    "出力はJSONのみ: {\"targets\":{\"<target>\":{\"<key>\":\"要約テキスト\"}}}\n\n入力:\n"+JSON.stringify(input);
+}
+/* 返事が途中で切れていても、最後まで届いた対象だけは拾う */
+function parseSummary(text){
+  const s=String(text||"");
+  try{const a=s.indexOf("{"),b=s.lastIndexOf("}");const j=JSON.parse(s.slice(a,b+1));if(j&&j.targets&&typeof j.targets==="object")return j;}catch(e){}
+  const targets={};
+  [GEN,...CLASSES].forEach(t=>{
+    const m=new RegExp('"'+t+'"\\s*:\\s*\\{').exec(s);if(!m)return;
+    const start=m.index+m[0].length-1;let depth=0,str=false;
+    for(let i=start;i<s.length;i++){const c=s[i];
+      if(str){if(c==="\\")i++;else if(c==='"')str=false;continue;}
+      if(c==='"')str=true;else if(c==="{")depth++;else if(c==="}"&&!--depth){try{targets[t]=JSON.parse(s.slice(start,i+1));}catch(e){}break;}
+    }
+  });
+  if(!Object.keys(targets).length)throw new Error("unreadable");
+  return {targets};
+}
+async function summarize(set,deck,only){
+  if(!S.sample||S.sumBusy||!canWrite())return;
+  const items=sumItems(set,deck);
+  const all=[GEN,...CLASSES].filter(t=>items.some(i=>i.target===t));
+  const targets=only?all.filter(t=>t===only):all;
+  if(!targets.length){toast("要約する内容がありません");return;}
+  const prompt=buildPrompt(items,targets);
+  S.sumSplit="";S.sumErr="";S.sumNote="";
+  if(!only&&targets.length>1&&prompt.length>PROMPT_MAX){S.sumSplit=sumId(set,deck);renderMain();return;}
+  S.sumBusy=true;renderMain();
   try{
-    const r=await S.sample.json(prompt,{signal:ctl.signal,cache:{gcTime:86400000}});
-    const obj=r&&r.sections&&typeof r.sections==="object"?r.sections:(r&&typeof r==="object"?r:{});
-    for(const s of secs){
-      let t=obj[s.key];if(Array.isArray(t))t=t.map(v=>String(v)).join("\n");
-      if(typeof t==="string"&&t.trim())S.sum[s.key]={text:t.trim(),sig:hashStr(sectionText(s))};
+    const r=await S.sample.json(prompt,{parse:parseSummary});
+    const obj=r&&r.targets&&typeof r.targets==="object"?r.targets:{};
+    const prev=(sumDoc(set,deck)||{}).targets||{};
+    const next={},missing=[];
+    Object.keys(prev).forEach(t=>{if(all.includes(t))next[t]=prev[t];});   /* 材料がなくなった対象は捨てる */
+    targets.forEach(t=>{
+      const keys={};
+      SUM_KEYS.forEach(k=>{let v=obj[t]&&obj[t][k];if(Array.isArray(v))v=v.map(String).join("\n");if(typeof v==="string"&&v.trim())keys[k]=v.trim();});
+      if(Object.keys(keys).length)next[t]={keys,src:srcOf(items.filter(i=>i.target===t)),at:today()};
+      else missing.push(targetName(t));
+    });
+    if(missing.length===targets.length)S.sumErr="返事に要約が入っていませんでした。もう一度試してください。";
+    else{
+      await colRef("summaries").doc(sumId(set,deck)).set({set:Number(set),deckId:deck==="none"?"":deck,targets:next,updatedAt:Date.now()});
+      if(missing.length)S.sumNote="返事が届かなかった対象があります: "+missing.join("、")+"。前の要約のままにしています。";
     }
   }catch(e){if(!e||e.code!=="cancelled")S.sumErr=sampleErrMsg(e);}
-  S.sumBusy=false;S.sumCtl=null;renderMain();
+  S.sumBusy=false;renderMain();
 }
-function entryView(e){
-  const m=e.type==="match";
-  return h("div",{class:"ent"},
-    h("div",{class:"row wrap"},h("span",{class:"badge"},m?"対戦":"動画"),h("b",{},e.date),
-      h("button",{type:"button",class:"chip",onclick:()=>openEditor(e.type,e.id)},e.label+" を開く"),
-      (e.myDeck||e.oppDeck)?h("span",{class:"mute"},e.myDeck+" vs "+e.oppDeck):null),
-    fieldRow(m?"展開":"配信者の動き",e.flow),fieldRow(m?"反省":"気づき・自分との違い",e.refl),
-    thumbs(e.imgs),
-    e.points.map(p=>h("div",{class:"card",style:"margin:8px 0"},
-      h("div",{class:"row wrap"},h("span",{class:"badge k"},p.kind||"その他"),
-        p.kind==="疑問"?h("span",{class:"badge "+(isOpen(p)?"warn":"ok")},p.status||"未解決"):null,habitBadge(p)),
-      pointBody(p,!m),thumbs(imgsOf(p)))));
+/* まとめ・試合前 共通の上部（弾・自分のデッキ・相手）。表示できるときは材料を返す */
+function sumHeader(m){
+  const f=S.sv;
+  const set=f.set||String(defaultSet());
+  const dk=deckById(defaults().myDeckId);
+  const deck=f.deck===null?(dk&&String(setOf(dk))===set?dk.id:""):f.deck;
+  const clear=()=>{S.sumErr="";S.sumNote="";S.sumSplit="";renderMain();};
+  m.append(h("div",{class:"grid"},
+    sel(setOpts(),set,v=>{f.set=v;f.deck="";clear();}),
+    sel([["","（自分のデッキを選ぶ）"],...deckOptions("",set),["none","デッキ未選択のメモ"]],deck,v=>{f.deck=v;clear();}),
+    sel([[GEN,"相手: 全般"],...CLASSES.map(c=>[c,"相手: "+c])],f.opp,v=>{f.opp=v;renderMain();})));
+  if(!deck){m.append(h("div",{class:"empty"},"自分のデッキを選ぶと、要約が表示されます。"));return null;}
+  const items=sumItems(set,deck),doc=sumDoc(set,deck);
+  const targets=f.opp===GEN?[GEN]:[f.opp,GEN];
+  const stale=staleCount(items,doc,targets);
+  const has=!!(doc&&doc.targets&&Object.keys(doc.targets).length);
+  m.append(h("div",{class:"row wrap",style:"margin:12px 0"},
+    h("button",{type:"button",class:"btn pri",disabled:S.sumBusy||!items.length||!canWrite(),onclick:()=>summarize(set,deck)},S.sumBusy?"要約中…":has?"再要約する":"要約する"),
+    h("span",{class:"mute"},!items.length?"要約できる記入がまだありません":stale?"要約に入っていない気づき・変更 "+stale+"件":"最新の内容まで要約しています")));
+  if(S.sumSplit===sumId(set,deck))m.append(h("div",{class:"banner"},"メモが多いため、相手ごとに分けて要約してください。",
+    h("div",{class:"row wrap",style:"justify-content:flex-start;margin-top:6px"},[GEN,...CLASSES].filter(t=>items.some(i=>i.target===t)).map(t=>btn(targetName(t),()=>summarize(set,deck,t),"sm")))));
+  if(S.sumNote)m.append(h("div",{class:"banner"},S.sumNote));
+  if(S.sumErr)m.append(h("div",{class:"banner err"},S.sumErr));
+  return {doc,targets};
+}
+function sumBlocks(doc,targets,key){
+  return targets.map(t=>{
+    const x=doc&&doc.targets&&doc.targets[t],text=x&&x.keys&&x.keys[key];
+    return text?h("div",{},targets.length>1?h("span",{class:"badge",style:"margin-top:8px;display:inline-block"},targetName(t)):null,h("div",{class:"sumbox"},text)):null;
+  }).filter(Boolean);
+}
+function sumSections(m,r,list,targetsFor){
+  let n=0;
+  list.forEach(([key,label])=>{
+    const blocks=sumBlocks(r.doc,targetsFor?targetsFor(key):r.targets,key);
+    if(!blocks.length)return;
+    n++;m.append(h("div",{class:"card"},h("b",{},label),blocks));
+  });
+  if(!n)m.append(h("div",{class:"empty"},"この条件の要約はまだありません"));
 }
 function viewSummary(m){
-  const f=S.fs;
-  const reset=()=>{S.sum={};S.sumErr="";renderMain();};
   m.append(h("h1",{},"まとめ"),
-    h("div",{class:"mute",style:"margin-bottom:10px"},"（相手クラス・デッキで絞り込むと、クラス・デッキ未選択のメモも一緒に表示します）対戦メモと動画メモを、場面（マリガン〜エンドゲーム）ごとに統合して表示します。「要約」で、Claudeに内容をまとめてもらえます（指示文をClaudeに貼り、返事を貼り戻します）。"));
-  m.append(h("div",{style:"margin-bottom:10px"},seg([["","すべて"],["match","対戦のみ"],["video","動画のみ"]],f.src,v=>{f.src=v;reset();})));
-  m.append(h("div",{class:"grid"},
-    sel([["","弾: すべて"],...setOpts()],f.set,v=>{f.set=v;f.oppDeck="";f.myDeck="";reset();}),
-    sel([["","相手クラス: すべて"],...CLASSES.map(c=>[c,c])],f.oppClass,v=>{f.oppClass=v;f.oppDeck="";reset();}),
-    sel([["","相手デッキ: すべて"],...deckOptions(f.oppClass,f.set)],f.oppDeck,v=>{f.oppDeck=v;reset();}),
-    sel([["","自分／配信者のデッキ: すべて"],...deckOptions("",f.set)],f.myDeck,v=>{f.myDeck=v;reset();}),
-    sel([["","タグ: すべて"],...allTags().map(t=>[t,t])],f.tag,v=>{f.tag=v;reset();})));
-  const secs=sectionData().filter(s=>s.entries.length);
-  const total=secs.reduce((n,s)=>n+s.entries.length,0);
-  m.append(h("div",{class:"row wrap",style:"margin:12px 0"},
-    S.sample?h("button",{type:"button",class:"btn pri",disabled:S.sumBusy||!secs.length,onclick:()=>summarize(null)},S.sumBusy?"要約中…":"すべて要約する"):h("span",{class:"mute"},"要約機能はこの環境では使えません"),
-    S.sumBusy?btn("中止",()=>{if(S.sumCtl)S.sumCtl.abort();},"sm"):null,
-    h("span",{class:"sp"}),h("span",{class:"mute"},secs.length?(total+"件の記入"):"")));
-  if(S.sumErr)m.append(h("div",{class:"banner err"},S.sumErr));
-  if(!secs.length){m.append(h("div",{class:"empty"},"条件に合うメモがありません"));return;}
-  secs.forEach(s=>{
-    const sm=S.sum[s.key];
-    const stale=sm&&sm.sig!==hashStr(sectionText(s));
-    m.append(h("div",{class:"card"},
-      h("div",{class:"row"},h("b",{class:"sp"},s.label),h("span",{class:"badge"},s.entries.length+"件"),
-        S.sample?h("button",{type:"button",class:"btn sm",disabled:S.sumBusy,onclick:()=>summarize([s.key])},sm?"再要約":"要約"):null),
-      sm?h("div",{class:"sumbox"},sm.text):null,
-      stale?h("div",{class:"mute"},"要約のあとにメモが更新されています。再要約してください。"):null,
-      h("details",{open:!sm},h("summary",{class:"mute",style:"cursor:pointer;margin-top:8px"},"元のメモを見る"),s.entries.map(entryView))));
-  });
+    h("div",{class:"mute",style:"margin-bottom:10px"},"場面ごとの要約です。未解決の疑問は含みません。元の記入はメモ・ポイント画面で見られます。"));
+  const r=sumHeader(m);
+  if(r)sumSections(m,r,PHASE_KEYS);
+}
+function viewPre(m){
+  m.append(h("h1",{},"試合前に見る"),
+    h("div",{class:"mute",style:"margin-bottom:10px"},"種類ごとの要約です。相手クラスを選ぶと、そのクラス向けと全般の要約を表示します。"));
+  const r=sumHeader(m);
+  /* 相手クラスを選んだときの脅威は、そのクラスの分だけ */
+  if(r)sumSections(m,r,KIND_KEYS,key=>key==="threat"?[r.targets[0]]:r.targets);
 }
 
 /* ---------- 画面: ポイント一覧 ---------- */
@@ -498,49 +542,6 @@ function renderPointsList(){
       const la=String(a.lastAt||"");const lb=String(b.lastAt||"");if(la!==lb)return lb.localeCompare(la);}
     return String(b.date||"").localeCompare(String(a.date||""))||(b.updatedAt||0)-(a.updatedAt||0);});
   box.replaceChildren(h("div",{class:"mute",style:"margin:8px 0"},list.length+"件"),...(list.length?list.map(pointCard):[h("div",{class:"empty"},"該当するポイントがありません")]));
-}
-
-/* ---------- 画面: 試合前に見る ---------- */
-function preItem(p){
-  return h("div",{class:"ent"},
-    h("div",{class:"row wrap"},habitBadge(p),turnLabel(p.turn)?h("span",{class:"badge"},turnLabel(p.turn)):null,
-      scopeText(p)?h("span",{class:"badge warn"},scopeText(p)):(p.oppClass?h("span",{class:"badge"},"vs "+p.oppClass):null),h("span",{class:"sp"}),h("span",{class:"mute"},p.date||"")),
-    pointBody(p,p.sourceType==="video"),
-    h("div",{class:"row wrap",style:"margin-top:6px"},p.kind==="癖・ミス"?againBtn(p):null,openSrcBtn(p)));
-}
-function viewPre(m){
-  const f=S.pre;
-  const set=f.set||String(defaultSet());
-  const dk=deckById(defaults().myDeckId);
-  const deck=f.myDeck===null?(dk&&String(setOf(dk))===set?dk.id:""):f.myDeck;
-  m.append(h("h1",{},"試合前に見る"),
-    h("div",{class:"mute",style:"margin-bottom:10px"},"自分のデッキの大局観・癖・ミス・カードの使いどころを確認します。相手クラスを選ぶと、その相手向けの気づき・相手の脅威・勝ち筋も出て、他クラス向けの対面特化は隠れます。"),
-    h("div",{class:"grid"},
-      sel(setOpts(),set,v=>{f.set=v;f.myDeck="";renderMain();}),
-      sel([["","（デッキ未選択）"],...deckOptions("",set)],deck,v=>{f.myDeck=v;renderMain();}),
-      sel([["","相手クラス: 指定なし"],...CLASSES.map(c=>[c,c])],f.oppClass,v=>{f.oppClass=v;renderMain();})));
-  const inSet=S.points.filter(p=>String(setOf(p))===set);
-  const section=(title,list,empty,groupByCard)=>{
-    m.append(h("div",{class:"pre-h"},h("h2",{style:"margin:0"},title),h("span",{class:"badge"},list.length+"件")));
-    if(!list.length){m.append(h("div",{class:"mute"},empty));return;}
-    if(!groupByCard){list.forEach(p=>m.append(h("div",{class:"card"},preItem(p))));return;}
-    const g={};
-    list.forEach(p=>{const cs=cardsOf(p);(cs.length?cs:["（カード未指定）"]).forEach(c=>{(g[c]=g[c]||[]).push(p);});});
-    Object.keys(g).sort((a,b)=>g[b].length-g[a].length||a.localeCompare(b)).forEach(c=>
-      m.append(h("div",{class:"card"},h("b",{},"🃏 "+c),g[c].map(preItem))));
-  };
-  if(!deck)m.append(h("div",{class:"empty"},"デッキを選ぶと、大局観・癖・ミス・カードの使いどころが表示されます。"));
-  else{
-    /* 相手クラスを選んだら、他クラス向けの対面特化は隠す。未選択なら全部出す */
-    const mine=inSet.filter(p=>p.myDeckId===deck&&(!f.oppClass||scopeOf(p)==="general"||p.oppClass===f.oppClass));
-    section("大局観",mine.filter(p=>p.kind===BIG),"このデッキの大局観はまだありません");
-    section("癖・ミス",mine.filter(p=>p.kind==="癖・ミス").sort((a,b)=>cnt(b)-cnt(a)||String(b.lastAt||"").localeCompare(String(a.lastAt||""))),"このデッキの癖・ミスはまだありません");
-    section("カードの使いどころ",mine.filter(p=>p.kind==="カードの使いどころ"),"このデッキのカードの使いどころはまだありません",true);
-  }
-  if(f.oppClass){
-    section("相手の脅威（"+f.oppClass+"）",inSet.filter(p=>p.kind==="相手の脅威"&&p.oppClass===f.oppClass),"この相手クラスの脅威はまだありません",true);
-    if(deck)section("勝ち筋（vs "+f.oppClass+"）",inSet.filter(p=>p.kind==="勝ち筋"&&p.myDeckId===deck&&p.oppClass===f.oppClass),"このデッキ×相手クラスの勝ち筋はまだありません",true);
-  }
 }
 
 /* ---------- 画面: 設定 ---------- */
@@ -680,6 +681,7 @@ async function importJson(file){
     for(const c of ["matches","videos"])for(const it of arr(c)){const {id,...r}=it;
       r.myDeckId=rid("decks",r.myDeckId);r.oppDeckId=rid("decks",r.oppDeckId);
       await colRef(c).doc(newId(c,id)).set(r);done++;}
+    for(const it of arr("summaries")){const {id,...r}=it;if(validId(id)){r.deckId=rid("decks",r.deckId);await colRef("summaries").doc(id).set(r);}done++;}
     for(const it of arr("points")){const {id,...r}=it;
       const sc=r.sourceType==="video"?"videos":"matches";
       r.sourceId=rid(sc,r.sourceId);r.myDeckId=rid("decks",r.myDeckId);r.oppDeckId=rid("decks",r.oppDeckId);

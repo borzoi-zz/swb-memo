@@ -3,7 +3,7 @@
 (function(){
 "use strict";
 const DBN="swb-memo",STORE="docs",BLOBS="blobs",META="meta";
-const COLS=["decks","matches","videos","points","sets","cards","settings"];
+const COLS=["decks","matches","videos","points","sets","cards","summaries","settings"];
 const PLACEHOLDER="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const validId=s=>typeof s==="string"&&/^[A-Za-z0-9_.~:@+-]{1,100}$/.test(s)&&s!=="."&&s!=="..";
 const mem=new Map();      // "col/id" -> {k,col,id,data,updatedAt,deleted?}
@@ -170,7 +170,8 @@ function parseReply(text){
   if(i<0||j<i)throw new Error("json");
   return JSON.parse(t.slice(i,j+1));
 }
-function manualAI(prompt){
+function manualAI(prompt,opts){
+  const parse=(opts&&opts.parse)||parseReply;
   return new Promise((resolve,reject)=>{
     modal(close=>{
       const ta=h("textarea",{rows:5,readonly:true,value:prompt,style:"font-size:13px"});
@@ -184,7 +185,7 @@ function manualAI(prompt){
         h("p",{class:"mute",style:"margin:10px 0 6px"},"② Claudeの返事（JSON）を貼り付けて「反映する」を押します。"),
         reply,err,
         h("div",{class:"row"},btn("キャンセル",()=>close({cancel:true})),btn("反映する",()=>{
-          try{close({v:parseReply(reply.value)});}
+          try{close({v:parse(reply.value)});}
           catch(e){err.textContent="返事を読み取れませんでした。Claudeの返事（{ から } まで）をそのまま貼ってください。";err.classList.remove("hide");}
         },"pri"))];
     }).then(r=>{if(r&&r.v!==undefined)resolve(r.v);else reject({code:"cancelled"});});
