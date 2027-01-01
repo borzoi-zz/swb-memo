@@ -112,7 +112,8 @@ const setOpts=()=>setList().map(n=>[String(n),setLabel(n)]);
 const defaults=()=>S.settings.find(x=>x.id==="defaults")||{};
 function defaultSet(){const n=Number(defaults().set);return n>0?n:setList()[0];}
 const deckById=id=>S.decks.find(d=>d.id===id);
-const deckLabel=id=>{if(!id)return"";const d=deckById(id);return d?d.name:"(削除済み)";};
+const UNKNOWN_DECK="unknown";
+const deckLabel=id=>{if(!id)return"";if(id===UNKNOWN_DECK)return"不明";const d=deckById(id);return d?d.name:"(削除済み)";};
 function classChip(cls,deckId){
   if(!cls&&!deckId)return h("span",{class:"mute"},"未記入");
   return h("span",{class:"cc"},cls?h("i",{class:"dot c"+classIdx(cls)}):null,cls||"",deckId?h("span",{class:"mute"},"／"+deckLabel(deckId)):null);
@@ -385,7 +386,7 @@ function viewMemos(m){
   m.append(h("div",{class:"grid"},
     sel([["","弾: すべて"],...setOpts()],f.set,v=>{f.set=v;f.oppDeck="";renderMain();}),
     sel([["","相手クラス: すべて"],...CLASSES.map(c=>[c,c])],f.oppClass,v=>{f.oppClass=v;f.oppDeck="";renderMain();}),
-    sel([["","相手デッキ: すべて"],...deckOptions(f.oppClass,f.set)],f.oppDeck,v=>{f.oppDeck=v;renderMain();}),
+    sel([["","相手デッキ: すべて"],...deckOptions(f.oppClass,f.set),[UNKNOWN_DECK,"不明"]],f.oppDeck,v=>{f.oppDeck=v;renderMain();}),
     sel([["","タグ: すべて"],...allTags().map(t=>[t,t])],f.tag,v=>{f.tag=v;renderMain();}),
     h("input",{type:"search",id:"kw",placeholder:"キーワード検索",value:f.q,oninput:e=>{f.q=e.target.value;renderMemoList();}})));
   m.append(h("div",{id:"mlist"}));
@@ -471,19 +472,25 @@ function sumItems(set,deck){
 }
 function srcOf(items){const o={};items.forEach(i=>{o[i.key]=hashStr((o[i.key]||"")+i.sec+i.kind+i.text);});return o;}
 /* 要約に入っていない（追加・変更・削除された）件数 */
+/* 材料があるのに、保存した要約に入っていない欄 */
+function lackingSecs(items,target,keys){return [...new Set(items.filter(i=>i.target===target&&!(keys&&keys[i.sec])).map(i=>i.sec))];}
 function staleCount(items,doc,targets){
   const keys=new Set();
   targets.forEach(t=>{
     const now=srcOf(items.filter(i=>i.target===t)),old=(doc&&doc.targets&&doc.targets[t]&&doc.targets[t].src)||{};
     new Set([...Object.keys(now),...Object.keys(old)]).forEach(k=>{if(now[k]!==old[k])keys.add(k);});
+    const saved=doc&&doc.targets&&doc.targets[t]&&doc.targets[t].keys;
+    const lack=lackingSecs(items,t,saved);
+    items.forEach(i=>{if(i.target===t&&lack.includes(i.sec))keys.add(i.key);});
   });
   return keys.size;
 }
 function buildPrompt(items,targets){
-  const input=targets.map(t=>({target:t,notes:items.filter(i=>i.target===t).map(i=>({section:i.sec,kind:i.kind,text:i.text}))}));
+  const input=targets.map(t=>({target:t,required:lackingSecs(items,t,null),notes:items.filter(i=>i.target===t).map(i=>({section:i.sec,kind:i.kind,text:i.text}))}));
   return "あなたはカードゲーム「シャドウバース ワールズビヨンド」のプレイ記録を整理するアシスタントです。以下はプレイヤー本人のメモを、対象(target)ごとに分けたものです。target の general は全ての相手に使える内容、クラス名はその相手との対戦向けの内容です。\n\n"+
     "targetごとに、メモを section が同じもの同士でまとめて日本語の要約を作ってください。section はそのまま出力のキーになります: "+SEC_KEYS.map(([k,l])=>k+"("+l+")").join("、")+"\n"+
     "各メモは、その section のキーにだけ入れ、他のキーには重ねて書かないでください。\n"+
+    "各 target の required に挙げたキーは、general を含めてすべて必ず出力してください。他の target と内容が似ていても省略しないでください。\n"+
     "ルール:\n- 該当するメモがないキーは出力しない\n- 重複する内容はまとめ、繰り返し出てくるものや回数の多い癖・ミスを先にする\n- カード名は省略せずに残す\n- 各キーは「・」で始める箇条書きで最大5行、1行は60文字程度まで\n- m〜end は段階（マリガン〜エンドゲーム）の流れが分かるようにまとめる\n- メモに書かれていない内容を推測で足さない\n- target をまたいで内容を混ぜない\n\n"+
     "出力はJSONのみ: {\"targets\":{\"<target>\":{\"<key>\":\"要約テキスト\"}}}\n\n入力:\n"+JSON.stringify(input);
 }
@@ -517,18 +524,24 @@ async function summarize(set,deck,only){
     const r=await S.sample.json(prompt,{parse:parseSummary});
     const obj=r&&r.targets&&typeof r.targets==="object"?r.targets:{};
     const prev=(sumDoc(set,deck)||{}).targets||{};
-    const next={},missing=[];
+    const next={},missing=[],lacking=[];
     Object.keys(prev).forEach(t=>{if(all.includes(t))next[t]=prev[t];});   /* 材料がなくなった対象は捨てる */
     targets.forEach(t=>{
       const keys={};
       SUM_KEYS.forEach(k=>{let v=obj[t]&&obj[t][k];if(Array.isArray(v))v=v.map(String).join("\n");if(typeof v==="string"&&v.trim())keys[k]=v.trim();});
-      if(Object.keys(keys).length)next[t]={keys,src:srcOf(items.filter(i=>i.target===t)),at:today()};
+      if(Object.keys(keys).length){
+        next[t]={keys,src:srcOf(items.filter(i=>i.target===t)),at:today()};
+        lackingSecs(items,t,keys).forEach(k=>lacking.push(targetName(t)+"の「"+(SEC_KEYS.find(x=>x[0]===k)||[k,k])[1]+"」"));
+      }
       else missing.push(targetName(t));
     });
     if(missing.length===targets.length)S.sumErr="返事に要約が入っていませんでした。もう一度試してください。";
     else{
       await colRef("summaries").doc(sumId(set,deck)).set({set:Number(set),deckId:deck==="none"?"":deck,targets:next,updatedAt:Date.now()});
-      if(missing.length)S.sumNote="返事が届かなかった対象があります: "+missing.join("、")+"。前の要約のままにしています。";
+      const notes=[];
+      if(missing.length)notes.push("返事が届かなかった対象があります: "+missing.join("、")+"。前の要約のままにしています。");
+      if(lacking.length)notes.push("返事に入っていなかった欄があります: "+lacking.join("、")+"。もう一度「再要約する」を押してください。");
+      S.sumNote=notes.join(" ");
     }
   }catch(e){if(!e||e.code!=="cancelled")S.sumErr=sampleErrMsg(e);}
   S.sumBusy=false;renderMain();
@@ -935,19 +948,29 @@ function openEditor2(type,id,focusPid,seed,draft){
   function ta(key,rows,ph){return h("textarea",{rows,placeholder:ph||"",value:d[key]||"",oninput:e=>{d[key]=e.target.value;}});}
   function field(label,el){return h("label",{class:"f"},h("span",{class:"lb"},label),el);}
   const pickers=[];
+  /* 対戦メモで足りていない相手の項目 */
+  function oppMissing(){
+    const id=d.oppDeckId;
+    const deckOk=id===UNKNOWN_DECK||(id==="__new__"?!!(d.oppDeckNew||"").trim():!!deckById(id));
+    return [d.oppClass?"":"クラス",deckOk?"":(id==="__new__"?"新しいデッキ名":"デッキ")].filter(Boolean).join("と");
+  }
   function sidePicker(label,pre){
     const cK=pre+"Class",dK=pre+"DeckId",nK=pre+"DeckNew";
     const deckWrap=h("div");
     const newIn=h("input",{type:"text",placeholder:"新しいデッキ名（例: 超越ウィッチ）",oninput:e=>{d[nK]=e.target.value;}});
     function drawDeck(){
-      const s=sel([["","（デッキ未選択）"],...deckOptions(d[cK],d.set),["__new__","＋ 新しいデッキを登録"]],d[dK],v=>{d[dK]=v;newIn.classList.toggle("hide",v!=="__new__");});
+      const s=sel([["","（デッキ未選択）"],...(pre==="opp"?[[UNKNOWN_DECK,"不明"]]:[]),...deckOptions(d[cK],d.set),["__new__","＋ 新しいデッキを登録"]],d[dK],v=>{d[dK]=v;newIn.classList.toggle("hide",v!=="__new__");mark();showReq();});
       deckWrap.replaceChildren(s,newIn);
       newIn.classList.toggle("hide",d[dK]!=="__new__");
+      showReq();
     }
     const cs=sel([["","（クラス未選択）"],...CLASSES.map(c=>[c,c])],d[cK],v=>{
-      d[cK]=v;const dk=deckById(d[dK]);if(d[dK]!=="__new__"&&(!dk||dk.class!==v||setOf(dk)!==d.set))d[dK]="";drawDeck();});
+      d[cK]=v;const dk=deckById(d[dK]);if(d[dK]!=="__new__"&&d[dK]!==UNKNOWN_DECK&&(!dk||dk.class!==v||setOf(dk)!==d.set))d[dK]="";drawDeck();});
+    const req=h("span",{class:"badge warn",style:"margin-left:6px"},"必須");
+    function showReq(){req.classList.toggle("hide",!(pre==="opp"&&isM&&oppMissing()));}
+    newIn.addEventListener("input",showReq);
     drawDeck();
-    const wrap=h("div",{class:"f"},h("span",{class:"lb"},label),h("div",{class:"grid"},cs,deckWrap));
+    const wrap=h("div",{class:"f side-"+pre},h("span",{class:"lb"},label,req),h("div",{class:"grid"},cs,deckWrap));
     wrap._pre=pre;wrap._redraw=drawDeck;pickers.push(wrap);
     return wrap;
   }
@@ -1048,6 +1071,12 @@ function openEditor2(type,id,focusPid,seed,draft){
   const saveBtn=h("button",{type:"button",class:"btn pri",onclick:save},"保存");
   async function save(){
     if(saving)return;
+    if(isM&&oppMissing()){
+      writeDraft();
+      const el=sheet.querySelector(".side-opp");if(el)el.scrollIntoView({block:"center"});
+      toast("相手の"+oppMissing()+"を選んでください");
+      return;
+    }
     const miss=pts.filter(p=>p.scope===""&&hasContent(p));
     if(miss.length){
       writeDraft();
@@ -1106,7 +1135,7 @@ function openEditor2(type,id,focusPid,seed,draft){
     field(isM?"日付":"視聴日",h("input",{type:"date",value:d.date,oninput:e=>{d.date=e.target.value;}})),
     field("弾",sel(setOpts(),String(d.set),v=>{
       d.set=Number(v);
-      for(const pre of ["my","opp"]){const dk=deckById(d[pre+"DeckId"]);if(d[pre+"DeckId"]!=="__new__"&&(!dk||setOf(dk)!==d.set))d[pre+"DeckId"]="";}
+      for(const pre of ["my","opp"]){const dk=deckById(d[pre+"DeckId"]);if(d[pre+"DeckId"]!=="__new__"&&d[pre+"DeckId"]!==UNKNOWN_DECK&&(!dk||setOf(dk)!==d.set))d[pre+"DeckId"]="";}
       pickers.forEach(p=>p._redraw());mark();})));
   if(!isM)inner.append(field("動画タイトル（任意）",h("input",{type:"text",value:d.title||"",oninput:e=>{d.title=e.target.value;}})),
     field("配信者（任意）",h("input",{type:"text",value:d.streamer||"",oninput:e=>{d.streamer=e.target.value;}})));
