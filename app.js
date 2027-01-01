@@ -40,7 +40,7 @@ function normTurns(o){
   return r;
 }
 const turnLabel=t=>{const k=normTurn(t);const f=TURNS.find(x=>x[0]===k);return f?f[1]:"";};
-const S={base:"",shared:false,db:null,dl:null,assets:null,sample:null,sumBusy:false,sumErr:"",sumNote:"",sumSplit:"",summaries:[],sv:{set:"",deck:null,opp:"general"},uid:null,decks:[],matches:[],videos:[],points:[],conf:{},tab:"home",memoType:"match",slow:false,err:"",
+const S={base:"",shared:false,db:null,dl:null,assets:null,sample:null,sumBusy:false,sumErr:"",sumNote:"",sumSplit:"",summaries:[],hq:"",sv:{set:"",deck:null,opp:"general"},uid:null,decks:[],matches:[],videos:[],points:[],conf:{},tab:"home",memoType:"match",slow:false,err:"",
   fm:{set:"",oppClass:"",oppDeck:"",tag:"",q:""},fp:{set:"",oppClass:"",oppDeck:"",myDeck:"",kind:"",scope:"",status:"",tag:"",card:"",sort:"",q:""},sets:[],settings:[],cards:[],setSel:0,lastKind:""};
 const COLS=["decks","matches","videos","points","sets","cards","summaries"];
 const SUBS=[...COLS,"settings"];
@@ -84,6 +84,7 @@ function subscribe(){
 function refresh(){
   if(S.tab==="points"&&document.activeElement&&document.activeElement.id==="kw"){renderPointsList();return;}
   if(S.tab==="memos"&&document.activeElement&&document.activeElement.id==="kw"){renderMemoList();return;}
+  if(S.tab==="home"&&document.activeElement&&document.activeElement.id==="kw"){renderHomeBody();return;}
   renderMain();
 }
 
@@ -273,10 +274,78 @@ function pointCard(p){
       openSrcBtn(p)));
 }
 
+/* ---------- 検索（全角半角・大文字小文字・かなカナの違いは無視） ---------- */
+const foldChar=c=>c.normalize("NFKC").toLowerCase().replace(/[\u30a1-\u30f6]/g,k=>String.fromCharCode(k.charCodeAt(0)-96));
+function foldMap(str){
+  let out="";const map=[];
+  for(let i=0;i<str.length;){
+    let j=i+(str.codePointAt(i)>0xffff?2:1);
+    while(j<str.length&&/[\u3099\u309a\uff9e\uff9f]/.test(str[j]))j++;
+    const n=foldChar(str.slice(i,j));
+    for(let k=0;k<n.length;k++)map.push([i,j]);
+    out+=n;i=j;
+  }
+  return {out,map};
+}
+const termsOf=q=>foldMap(String(q||"")).out.split(/\s+/).filter(Boolean);
+const matches=(segs,terms)=>{const t=foldMap(segs.map(x=>x[1]).join("\n")).out;return terms.every(w=>t.includes(w));};
+const segsOf=list=>list.filter(x=>x[1]&&String(x[1]).trim()).map(x=>[x[0],String(x[1])]);
+const sideSegs=x=>[["クラス",x.myClass],["クラス",x.oppClass],["デッキ",deckLabel(x.myDeckId)],["デッキ",deckLabel(x.oppDeckId)],...tagsOf(x).map(t=>["タグ",t])];
+function memoSegs(x){
+  const turns=x.turns&&typeof x.turns==="object"?x.turns:{};
+  return segsOf([["タイトル",x.title],["配信者",x.streamer],["展開",x.flow],["反省",x.reflection],["メモ",x.memo],
+    ...TURNS.flatMap(([k,l])=>{const t=turns[k]||{};return [[l,t.flow],[l+"の反省",t.refl]];}),...sideSegs(x)]);
+}
+function pointSegs(p){
+  return segsOf([["場面・盤面",p.situation],["選択",p.choice],["別の選択肢",p.alternative],["結論・学び",p.conclusion],
+    ...(p.kind===BIG?bigRows(p):[]),[p.kind===BIG?"備考":"一言メモ",p.note],...cardsOf(p).map(c=>["カード",c]),...sideSegs(p)]);
+}
+function hitLine(label,text,terms){
+  const src=text.replace(/\s+/g," "),{out,map}=foldMap(src);
+  const on=new Array(src.length).fill(false);let first=-1;
+  for(const w of terms)for(let i=out.indexOf(w);i>=0;i=out.indexOf(w,i+w.length)){
+    const a=map[i][0],b=map[i+w.length-1][1];
+    for(let k=a;k<b;k++)on[k]=true;
+    if(first<0||a<first)first=a;
+  }
+  if(first<0)return null;
+  const from=Math.max(0,first-20),to=Math.min(src.length,first+60);
+  const parts=[];
+  for(let i=from;i<to;){let j=i;while(j<to&&on[j]===on[i])j++;const piece=src.slice(i,j);parts.push(on[i]?h("mark",{},piece):piece);i=j;}
+  return h("div",{class:"hit"},h("span",{class:"mute"},label+"："),from>0?"…":"",parts,to<src.length?"…":"");
+}
+const hitLines=(segs,terms)=>segs.map(([l,t])=>hitLine(l,t,terms)).filter(Boolean).slice(0,2);
+function openSource(p){
+  const v=p.sourceType==="video";
+  if((v?S.videos:S.matches).some(x=>x.id===p.sourceId))openEditor(p.sourceType,p.sourceId,p.id);else toast("元のメモが見つかりません");
+}
+function searchResults(terms){
+  const memos=(list,type)=>list.map(x=>[x,memoSegs(x)]).filter(([,g])=>matches(g,terms)).sort((a,b)=>byDate(a[0],b[0]))
+    .map(([x,g])=>{const c=memoCard(type,x);c.append(...hitLines(g,terms));return c;});
+  const points=S.points.map(p=>[p,pointSegs(p)]).filter(([,g])=>matches(g,terms)).sort((a,b)=>byDate(a[0],b[0]))
+    .map(([p,g])=>h("div",{class:"card click",onclick:()=>openSource(p)},
+      h("div",{class:"row wrap"},h("span",{class:"badge k"},p.kind||"その他"),scopeText(p)?h("span",{class:"badge warn"},scopeText(p)):null,
+        h("span",{class:"sp"}),h("span",{class:"mute"},setLabel(setOf(p))+" "+(p.sourceType==="video"?"動画 ":"対戦 ")+(p.date||""))),
+      h("div",{class:"vs"},classChip(p.myClass,p.myDeckId),h("span",{class:"mute"},"vs"),classChip(p.oppClass,p.oppDeckId)),
+      hitLines(g,terms)));
+  return [["対戦メモ",memos(S.matches,"match")],["動画メモ",memos(S.videos,"video")],["気づき",points]].flatMap(([l,c])=>[h("h2",{},l+"（"+c.length+"件）"),...c]);
+}
+
 /* ---------- 画面: ホーム ---------- */
 function viewHome(m){
+  m.append(h("h1",{},"シャドバWB メモ"),
+    h("input",{type:"search",id:"kw",placeholder:"メモと気づきを検索",value:S.hq,style:"margin-bottom:10px",oninput:e=>{S.hq=e.target.value;renderHomeBody();}}),
+    h("div",{id:"hbody"}));
+  renderHomeBody();
+}
+function renderHomeBody(){
+  const box=$("#hbody");if(!box)return;
+  const terms=termsOf(S.hq);
+  if(terms.length){box.replaceChildren(...searchResults(terms));return;}
+  box.replaceChildren();homeBody(box);
+}
+function homeBody(m){
   const un=S.points.filter(isOpen).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
-  m.append(h("h1",{},"シャドバWB メモ"));
   listDrafts().forEach(([k,v])=>m.append(h("div",{class:"banner"},
     h("div",{},"保存されていない下書きがあります（"+(v.type==="video"?"動画メモ":"対戦メモ")+(v.id?"の編集":"・新規")+" "+fmtTime(v.savedAt)+"）"+(navigator.onLine===false?"　現在は圏外です":"")),
     h("div",{class:"row",style:"margin-top:6px"},btn("続きを開く",()=>openEditor(v.type,v.id||null,null,{restore:true}),"sm pri"),
@@ -318,13 +387,13 @@ function viewMemos(m){
 }
 function renderMemoList(){
   const box=$("#mlist");if(!box)return;
-  const f=S.fm,t=S.memoType,q=f.q.trim().toLowerCase();
+  const f=S.fm,t=S.memoType,terms=termsOf(f.q);
   const list=(t==="match"?S.matches:S.videos).filter(x=>{
     if(f.set&&String(setOf(x))!==f.set)return false;
     if(f.oppClass&&x.oppClass!==f.oppClass)return false;
     if(f.oppDeck&&x.oppDeckId!==f.oppDeck)return false;
     if(f.tag&&!tagsOf(x).includes(f.tag))return false;
-    if(q&&![x.flow,x.reflection,x.memo,x.title,x.streamer,...(x.turns&&typeof x.turns==="object"?Object.values(x.turns).flatMap(t=>[t&&t.flow,t&&t.refl]):[]),...tagsOf(x),deckLabel(x.myDeckId),deckLabel(x.oppDeckId)].join(" ").toLowerCase().includes(q))return false;
+    if(terms.length&&!matches([...memoSegs(x),...S.points.filter(p=>p.sourceType===t&&p.sourceId===x.id).flatMap(pointSegs)],terms))return false;
     return true;}).sort(byDate);
   box.replaceChildren(...(list.length?list.map(x=>memoCard(t,x)):[h("div",{class:"empty"},"該当するメモがありません")]));
 }
@@ -525,7 +594,7 @@ function viewPoints(m){
 }
 function renderPointsList(){
   const box=$("#plist");if(!box)return;
-  const f=S.fp,q=f.q.trim().toLowerCase();
+  const f=S.fp,terms=termsOf(f.q);
   const list=S.points.filter(p=>{
     if(f.set&&String(setOf(p))!==f.set)return false;
     if(f.oppClass&&p.oppClass!==f.oppClass)return false;
@@ -536,7 +605,7 @@ function renderPointsList(){
     if(f.status&&!(p.kind==="疑問"&&(p.status||"未解決")===f.status))return false;
     if(f.card&&!cardsOf(p).includes(f.card))return false;
     if(f.tag&&!tagsOf(p).includes(f.tag))return false;
-    if(q&&![p.note,...bigVals(p),p.situation,p.choice,p.alternative,p.conclusion,...cardsOf(p),...tagsOf(p),deckLabel(p.myDeckId),deckLabel(p.oppDeckId)].join(" ").toLowerCase().includes(q))return false;
+    if(terms.length&&!matches(pointSegs(p),terms))return false;
     return true;}).sort((a,b)=>{
     if(f.sort==="count"){const ca=a.kind==="癖・ミス"?cnt(a):0,cb=b.kind==="癖・ミス"?cnt(b):0;if(ca!==cb)return cb-ca;
       const la=String(a.lastAt||"");const lb=String(b.lastAt||"");if(la!==lb)return lb.localeCompare(la);}
@@ -850,7 +919,7 @@ function openEditor2(type,id,focusPid,seed,draft){
   const openSet=new Set();
   const removed=[];
   if(seed&&Array.isArray(seed.points))seed.points.forEach(sp=>{
-    pts.push(Object.assign({id:colRef("points").doc().id,_old:false,kind:"疑問",scope:"general",turn:"",note:"",cards:[],count:1,lastAt:"",situation:"",choice:"",alternative:"",conclusion:"",status:"未解決",tags:[],images:[],createdAt:Date.now()},sp));
+    pts.push(Object.assign({id:colRef("points").doc().id,_old:false,kind:"疑問",scope:"",turn:"",note:"",cards:[],count:1,lastAt:"",situation:"",choice:"",alternative:"",conclusion:"",status:"未解決",tags:[],images:[],createdAt:Date.now()},sp));
     if(sp.turn)openSet.add(sp.turn);});
   let dirty=!!(seed&&seed.points&&seed.points.length),saving=false;
   let dt=null;
@@ -928,13 +997,15 @@ function openEditor2(type,id,focusPid,seed,draft){
     const looseBox=h("div");
   const kinds=isM?KINDS_M:KINDS_V;
   function drawPts(){
-    const loose=pts.filter(p=>!p.turn);
+    const loose=pts.filter(p=>!p.turn),unset=pts.filter(p=>p.scope==="");
     looseBox.replaceChildren(
       h("div",{class:"row",style:"margin-top:12px"},h("b",{class:"sp"},"気づき（全体）"+(loose.length?" "+loose.length+"件":""))),
+      unset.length>1?btn("範囲が未選択の"+unset.length+"件をすべて全般にする",()=>{unset.forEach(p=>{p.scope="general";});mark();drawPts();},"sm"):null,
       ...loose.map((p,n)=>pointEditor(p,n)),
       h("button",{type:"button",class:"btn pri",style:"width:100%;margin:6px 0",onclick:()=>addPoint("")},"＋ 気づきを追加"));
     ptBox.replaceChildren(...TURNS.map(([k,l])=>turnFrame(k,l)));
   }
+  const hasContent=p=>!!([p.note,...bigVals(p),p.situation,p.choice,p.alternative,p.conclusion].join("").trim()||(p.images||[]).length||(p.cards||[]).length);
   function pointEditor(p,n){
     const v=!isM,full=isFull(p.kind);
     const ptf=(label,key,rows)=>field(label,h("textarea",{rows,value:p[key]||"",oninput:e=>{p[key]=e.target.value;}}));
@@ -960,7 +1031,8 @@ function openEditor2(type,id,focusPid,seed,draft){
         :p.kind===BIG?[...BIG_FIELDS.map(([k,l])=>field(l,h("textarea",{rows:2,"data-big":k,value:(p.big&&p.big[k])||"",oninput:e=>{(p.big=p.big||{})[k]=e.target.value;}}))),ptf("備考","note",2)]
         :ptf("一言メモ","note",2),
       h("div",{class:"f"},h("span",{class:"lb"},"カード名（任意）"),cardEditor(p.cards,mark)),
-      field("範囲",seg(SCOPES,scopeOf(p),x=>{p.scope=x;mark();drawPts();})),
+      h("div",{class:"f scopef"},h("span",{class:"lb"},"範囲",p.scope===""?h("span",{class:"badge warn",style:"margin-left:6px"},"必須"):null),
+        seg(SCOPES,p.scope===""?"":scopeOf(p),x=>{p.scope=x;mark();drawPts();})),
       scopeOf(p)==="matchup"?h("div",{class:"mute",style:"margin:-4px 0 8px"},d.oppClass?"相手クラス「"+d.oppClass+"」向けの気づきとして記録します。":"このメモの「相手クラス」を選ぶと、その相手向けとして記録されます。"):null,
       habit,
       p.kind==="疑問"?field("状態",seg(STATUSES.map(s=>[s,s]),p.status,x=>{p.status=x;mark();drawPts();})):null,
@@ -978,7 +1050,7 @@ function openEditor2(type,id,focusPid,seed,draft){
   }
   function addPoint(turnKey,silent){
     const k=kinds.includes(S.lastKind)&&!(turnKey&&S.lastKind===BIG)?S.lastKind:kinds[0];
-    const np={id:colRef("points").doc().id,_old:false,kind:k,scope:"general",turn:turnKey||"",note:"",cards:[],count:1,lastAt:"",situation:"",choice:"",alternative:"",conclusion:"",status:"未解決",tags:[],images:[],createdAt:Date.now()};
+    const np={id:colRef("points").doc().id,_old:false,kind:k,scope:"",turn:turnKey||"",note:"",cards:[],count:1,lastAt:"",situation:"",choice:"",alternative:"",conclusion:"",status:"未解決",tags:[],images:[],createdAt:Date.now()};
     pts.push(np);if(turnKey)openSet.add(turnKey);
     if(!silent)mark();drawPts();focusPoint(np.id);
   }
@@ -1001,6 +1073,14 @@ function openEditor2(type,id,focusPid,seed,draft){
   const saveBtn=h("button",{type:"button",class:"btn pri",onclick:save},"保存");
   async function save(){
     if(saving)return;
+    const miss=pts.filter(p=>p.scope===""&&hasContent(p));
+    if(miss.length){
+      writeDraft();
+      miss.forEach(p=>{if(p.turn)openSet.add(p.turn);});drawPts();focusPoint(miss[0].id);
+      const el=sheet.querySelector('[data-pid="'+miss[0].id+'"] .scopef');if(el)el.scrollIntoView({block:"center"});
+      toast("気づきの「範囲」を選んでください（未選択 "+miss.length+"件）");
+      return;
+    }
     saving=true;saveBtn.disabled=true;
     try{
       await Promise.race([persist(),new Promise((_,rej)=>setTimeout(()=>rej({user:true,code:"保存に時間がかかっています。内容は下書きとして残してあります。もう一度「保存」を押してください"}),15000))]);
@@ -1021,7 +1101,7 @@ function openEditor2(type,id,focusPid,seed,draft){
       await ref.set(doc);
       let order=0;
       for(const p of pts){
-        if(![p.note,...bigVals(p),p.situation,p.choice,p.alternative,p.conclusion].join("").trim()&&!(p.images||[]).length&&!(p.cards||[]).length){if(p._old)removed.push(p.id);continue;}
+        if(!hasContent(p)){if(p._old)removed.push(p.id);continue;}
         const habit=p.kind==="癖・ミス";
         for(const c of (p.cards||[])){if(!S.cards.some(x=>x.name===c)){const cr=colRef("cards").doc();S.cards.push({id:cr.id,name:c});await cr.set({name:c,createdAt:now});}}
         await colRef("points").doc(p.id).set({sourceType:type,sourceId:ref.id,kind:p.kind,scope:scopeOf(p),turn:p.turn||"",note:p.note||"",big:p.big||{},cards:p.cards||[],
