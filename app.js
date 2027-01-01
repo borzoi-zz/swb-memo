@@ -50,7 +50,7 @@ function normTurns(o){
   return r;
 }
 const turnLabel=t=>{const k=normTurn(t);const f=TURNS.find(x=>x[0]===k);return f?f[1]:"";};
-const S={base:"",shared:false,db:null,dl:null,assets:null,sample:null,sumBusy:false,sumErr:"",sumNote:"",sumSplit:"",summaries:[],hq:"",hAll:false,sv:{set:"",deck:null,opp:"general"},uid:null,decks:[],matches:[],videos:[],points:[],conf:{},tab:"home",memoType:"match",slow:false,err:"",
+const S={base:"",shared:false,db:null,dl:null,assets:null,sample:null,sumBusy:false,sumErr:"",sumNote:"",sumSplit:"",summaries:[],hq:"",hAll:false,sv:{set:"",deck:null,opp:"general",oppDeck:""},uid:null,decks:[],matches:[],videos:[],points:[],conf:{},tab:"home",memoType:"match",slow:false,err:"",
   fm:{set:"",oppClass:"",oppDeck:"",tag:"",q:""},sets:[],settings:[],cards:[],setSel:0,lastKind:""};
 const COLS=["decks","matches","videos","points","sets","cards","summaries"];
 const SUBS=[...COLS,"settings"];
@@ -425,7 +425,22 @@ const SEC_KEYS=[["habit","癖・ミス"],...ALL_KEYS,...TURNS];
 const KIND_SEC={"癖・ミス":"habit","カードの使いどころ":"card","勝ち筋":"win","相手の脅威":"threat","疑問":"answer","配信者との差":"diff"};
 const SUM_KEYS=SEC_KEYS.map(x=>x[0]);
 const PROMPT_MAX=40000;
-const targetName=t=>t===GEN?"全般":"vs "+t;
+/* 対象のキー: general／クラス（相手デッキが分からない分）／クラス|デッキID */
+const targetOf=(cls,deckId)=>{const d=deckId&&deckById(deckId);return d&&d.class===cls?cls+"|"+d.id:cls;};
+const clsOf=t=>t.split("|")[0];
+const deckOfTarget=t=>t.split("|")[1]||"";
+const targetName=t=>t===GEN?"全般":"vs "+clsOf(t)+"（"+(deckOfTarget(t)?deckLabel(deckOfTarget(t)):"デッキ不明")+"）";
+function sortTargets(list){
+  const rank=t=>t===GEN?-1:classIdx(clsOf(t));
+  return [...new Set(list)].sort((a,b)=>rank(a)-rank(b)||(deckOfTarget(a)?0:1)-(deckOfTarget(b)?0:1)||deckLabel(deckOfTarget(a)).localeCompare(deckLabel(deckOfTarget(b))));
+}
+/* 指示文で使う対象名（IDではなくデッキ名で渡す） */
+function promptLabels(targets){
+  const used={},out={};
+  targets.forEach(t=>{let l=t===GEN?GEN:deckOfTarget(t)?clsOf(t)+"（"+deckLabel(deckOfTarget(t))+"）":t;
+    if(used[l])l+=" "+(++used[l]);else used[l]=1;out[t]=l;});
+  return out;
+}
 const sumId=(set,deck)=>"sum_s"+set+"_"+deck;
 const sumDoc=(set,deck)=>(S.summaries||[]).find(d=>d.id===sumId(set,deck))||null;
 
@@ -442,7 +457,7 @@ function sumItems(set,deck){
   const out=[],my=x=>(x.myDeckId||"none")===deck,inSet=x=>String(setOf(x))===String(set);
   const push=(key,target,sec,kind,text)=>out.push({key,target,sec,kind,text});
   [["match",S.matches],["video",S.videos]].forEach(([type,list])=>list.filter(x=>inSet(x)&&my(x)).forEach(x=>{
-    const m=type==="match",target=x.oppClass||GEN,turns=normTurns(x.turns);
+    const m=type==="match",target=x.oppClass?targetOf(x.oppClass,x.oppDeckId):GEN,turns=normTurns(x.turns);
     const add=(sec,a,b)=>{const t=[a?(m?"展開=":"配信者の動き=")+cut(a):"",b?(m?"反省=":"気づき=")+cut(b):""].filter(Boolean).join(" / ");
       if(t)push("m:"+x.id+":"+sec,target,sec,"メモ本文",t);};
     TURNS.forEach(([k])=>{const t=turns[k]||{};add(k,t.flow,t.refl);});
@@ -451,7 +466,7 @@ function sumItems(set,deck){
   S.points.filter(inSet).forEach(p=>{
     const threat=p.kind==="相手の脅威";
     if(isOpen(p)||!(my(p)||threat))return;
-    const target=scopeOf(p)==="matchup"&&p.oppClass?p.oppClass:GEN;
+    const target=scopeOf(p)==="matchup"&&p.oppClass?targetOf(p.oppClass,p.oppDeckId):GEN;
     if(p.kind===BIG){
       const rows=BIG_FIELDS.map(([k])=>[k,cut(p.big&&p.big[k])]);
       rows.push(["memo",cut(p.note)]);
@@ -466,7 +481,7 @@ function sumItems(set,deck){
     const kind=p.kind==="疑問"?"解決済みの結論":p.kind;
     push("p:"+p.id,target,sec,kind,text);
     /* 全般の脅威も、その相手を選んだときに「相手の脅威」に出るようにする */
-    if(sec==="threat"&&target===GEN&&p.oppClass)push("p:"+p.id,p.oppClass,sec,kind,text);
+    if(sec==="threat"&&target===GEN&&p.oppClass)push("p:"+p.id,targetOf(p.oppClass,p.oppDeckId),sec,kind,text);
   });
   return out;
 }
@@ -486,42 +501,51 @@ function staleCount(items,doc,targets){
   return keys.size;
 }
 function buildPrompt(items,targets){
-  const input=targets.map(t=>({target:t,required:lackingSecs(items,t,null),notes:items.filter(i=>i.target===t).map(i=>({section:i.sec,kind:i.kind,text:i.text}))}));
-  return "あなたはカードゲーム「シャドウバース ワールズビヨンド」のプレイ記録を整理するアシスタントです。以下はプレイヤー本人のメモを、対象(target)ごとに分けたものです。target の general は全ての相手に使える内容、クラス名はその相手との対戦向けの内容です。\n\n"+
+  const labels=promptLabels(targets);
+  const input=targets.map(t=>({target:labels[t],required:lackingSecs(items,t,null),notes:items.filter(i=>i.target===t).map(i=>({section:i.sec,kind:i.kind,text:i.text}))}));
+  return "あなたはカードゲーム「シャドウバース ワールズビヨンド」のプレイ記録を整理するアシスタントです。以下はプレイヤー本人のメモを、対象(target)ごとに分けたものです。target の general は全ての相手に使える内容です。クラス名（デッキ名）は相手がそのデッキのとき、クラス名だけのものは相手のデッキが分からないときの内容です。\n\n"+
     "targetごとに、メモを section が同じもの同士でまとめて日本語の要約を作ってください。section はそのまま出力のキーになります: "+SEC_KEYS.map(([k,l])=>k+"("+l+")").join("、")+"\n"+
     "各メモは、その section のキーにだけ入れ、他のキーには重ねて書かないでください。\n"+
     "各 target の required に挙げたキーは、general を含めてすべて必ず出力してください。他の target と内容が似ていても省略しないでください。\n"+
     "ルール:\n- 該当するメモがないキーは出力しない\n- 重複する内容はまとめ、繰り返し出てくるものや回数の多い癖・ミスを先にする\n- カード名は省略せずに残す\n- 各キーは「・」で始める箇条書きで最大5行、1行は60文字程度まで\n- m〜end は段階（マリガン〜エンドゲーム）の流れが分かるようにまとめる\n- メモに書かれていない内容を推測で足さない\n- target をまたいで内容を混ぜない\n\n"+
-    "出力はJSONのみ: {\"targets\":{\"<target>\":{\"<key>\":\"要約テキスト\"}}}\n\n入力:\n"+JSON.stringify(input);
+    "出力のキーの <target> には、入力の target の文字列をそのまま使ってください。\n出力はJSONのみ: {\"targets\":{\"<target>\":{\"<key>\":\"要約テキスト\"}}}\n\n入力:\n"+JSON.stringify(input);
 }
-/* 返事が途中で切れていても、最後まで届いた対象だけは拾う */
-function parseSummary(text){
-  const s=String(text||"");
-  try{const a=s.indexOf("{"),b=s.lastIndexOf("}");const j=JSON.parse(s.slice(a,b+1));if(j&&j.targets&&typeof j.targets==="object")return j;}catch(e){}
+/* 返事が途中で切れていても、最後まで届いた対象だけは拾う。結果は内部のキーに戻す */
+function parseSummary(text,labels){
+  const s=String(text||""),norm=x=>String(x).normalize("NFKC").replace(/\s+/g,"");
+  let raw=null;
+  try{const a=s.indexOf("{"),b=s.lastIndexOf("}");const j=JSON.parse(s.slice(a,b+1));if(j&&j.targets&&typeof j.targets==="object")raw=j.targets;}catch(e){}
+  if(!raw){
+    raw={};
+    Object.values(labels).forEach(l=>{
+      const q=JSON.stringify(l).replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+      const p=q.replace(/（|\\\(/g,"[（(]").replace(/）|\\\)/g,"[）)]");
+      const m=new RegExp(p+"\\s*:\\s*\\{").exec(s);if(!m)return;
+      const start=m.index+m[0].length-1;let depth=0,str=false;
+      for(let i=start;i<s.length;i++){const c=s[i];
+        if(str){if(c==="\\")i++;else if(c==='"')str=false;continue;}
+        if(c==='"')str=true;else if(c==="{")depth++;else if(c==="}"&&!--depth){try{raw[l]=JSON.parse(s.slice(start,i+1));}catch(e){}break;}
+      }
+    });
+  }
+  const byNorm={};Object.keys(raw).forEach(k=>{byNorm[norm(k)]=raw[k];});
   const targets={};
-  [GEN,...CLASSES].forEach(t=>{
-    const m=new RegExp('"'+t+'"\\s*:\\s*\\{').exec(s);if(!m)return;
-    const start=m.index+m[0].length-1;let depth=0,str=false;
-    for(let i=start;i<s.length;i++){const c=s[i];
-      if(str){if(c==="\\")i++;else if(c==='"')str=false;continue;}
-      if(c==='"')str=true;else if(c==="{")depth++;else if(c==="}"&&!--depth){try{targets[t]=JSON.parse(s.slice(start,i+1));}catch(e){}break;}
-    }
-  });
+  Object.entries(labels).forEach(([t,l])=>{const v=byNorm[norm(l)];if(v)targets[t]=v;});
   if(!Object.keys(targets).length)throw new Error("unreadable");
   return {targets};
 }
 async function summarize(set,deck,only){
   if(!S.sample||S.sumBusy||!canWrite())return;
   const items=sumItems(set,deck);
-  const all=[GEN,...CLASSES].filter(t=>items.some(i=>i.target===t));
+  const all=sortTargets(items.map(i=>i.target));
   const targets=only?all.filter(t=>t===only):all;
   if(!targets.length){toast("要約する内容がありません");return;}
-  const prompt=buildPrompt(items,targets);
+  const prompt=buildPrompt(items,targets),labels=promptLabels(targets);
   S.sumSplit="";S.sumErr="";S.sumNote="";
   if(!only&&targets.length>1&&prompt.length>PROMPT_MAX){S.sumSplit=sumId(set,deck);renderMain();return;}
   S.sumBusy=true;renderMain();
   try{
-    const r=await S.sample.json(prompt,{parse:parseSummary});
+    const r=await S.sample.json(prompt,{parse:t=>parseSummary(t,labels)});
     const obj=r&&r.targets&&typeof r.targets==="object"?r.targets:{};
     const prev=(sumDoc(set,deck)||{}).targets||{};
     const next={},missing=[],lacking=[];
@@ -535,6 +559,8 @@ async function summarize(set,deck,only){
       }
       else missing.push(targetName(t));
     });
+    /* デッキ分の返事がまだ無いクラスは、以前のクラス単位の要約を残す */
+    Object.keys(prev).forEach(t=>{if(!next[t]&&all.some(a=>a!==t&&clsOf(a)===t&&!next[a]))next[t]=prev[t];});
     if(missing.length===targets.length)S.sumErr="返事に要約が入っていませんでした。もう一度試してください。";
     else{
       await colRef("summaries").doc(sumId(set,deck)).set({set:Number(set),deckId:deck==="none"?"":deck,targets:next,updatedAt:Date.now()});
@@ -552,21 +578,29 @@ function sumHeader(m){
   const set=f.set||String(defaultSet());
   const dk=deckById(defaults().myDeckId);
   const deck=f.deck===null?(dk&&String(setOf(dk))===set?dk.id:""):f.deck;
+  const oppCls=f.opp===GEN?"":f.opp;
+  const oppDecks=oppCls?deckOptions(oppCls,set):[];
+  if(!oppDecks.some(o=>o[0]===f.oppDeck))f.oppDeck="";
   const clear=()=>{S.sumErr="";S.sumNote="";S.sumSplit="";renderMain();};
   m.append(h("div",{class:"grid"},
-    sel(setOpts(),set,v=>{f.set=v;f.deck="";clear();}),
+    sel(setOpts(),set,v=>{f.set=v;f.deck="";f.oppDeck="";clear();}),
     sel([["","（自分のデッキを選ぶ）"],...deckOptions("",set),["none","デッキ未選択のメモ"]],deck,v=>{f.deck=v;clear();}),
-    sel([[GEN,"相手: 全般"],...CLASSES.map(c=>[c,"相手: "+c])],f.opp,v=>{f.opp=v;renderMain();})));
+    sel([[GEN,"相手: 全般"],...CLASSES.map(c=>[c,"相手: "+c])],f.opp,v=>{f.opp=v;f.oppDeck="";renderMain();}),
+    sel([["","相手デッキ: すべて"],...oppDecks],f.oppDeck,v=>{f.oppDeck=v;renderMain();})));
   if(!deck){m.append(h("div",{class:"empty"},"自分のデッキを選ぶと、要約が表示されます。"));return null;}
   const items=sumItems(set,deck),doc=sumDoc(set,deck);
-  const targets=f.opp===GEN?[GEN]:[f.opp,GEN];
+  /* クラスだけ: その全デッキ分＋不明。デッキも選ぶ: そのデッキ分＋不明。どちらも全般を足す */
+  const saved=doc&&doc.targets?Object.keys(doc.targets):[];
+  const mine=!oppCls?[]:f.oppDeck?[oppCls+"|"+f.oppDeck,oppCls]
+    :sortTargets([...items.map(i=>i.target),...saved].filter(t=>t!==GEN&&clsOf(t)===oppCls));
+  const targets=[...mine,GEN];
   const stale=staleCount(items,doc,targets);
   const has=!!(doc&&doc.targets&&Object.keys(doc.targets).length);
   m.append(h("div",{class:"row wrap",style:"margin:12px 0"},
     h("button",{type:"button",class:"btn pri",disabled:S.sumBusy||!items.length||!canWrite(),onclick:()=>summarize(set,deck)},S.sumBusy?"要約中…":has?"再要約する":"要約する"),
     h("span",{class:"mute"},!items.length?"要約できる記入がまだありません":stale?"要約に入っていない気づき・変更 "+stale+"件":"最新の内容まで要約しています")));
   if(S.sumSplit===sumId(set,deck))m.append(h("div",{class:"banner"},"メモが多いため、相手ごとに分けて要約してください。",
-    h("div",{class:"row wrap",style:"justify-content:flex-start;margin-top:6px"},[GEN,...CLASSES].filter(t=>items.some(i=>i.target===t)).map(t=>btn(targetName(t),()=>summarize(set,deck,t),"sm")))));
+    h("div",{class:"row wrap",style:"justify-content:flex-start;margin-top:6px"},sortTargets(items.map(i=>i.target)).map(t=>btn(targetName(t),()=>summarize(set,deck,t),"sm")))));
   if(S.sumNote)m.append(h("div",{class:"banner"},S.sumNote));
   if(S.sumErr)m.append(h("div",{class:"banner err"},S.sumErr));
   return {doc,targets,set,deck};
@@ -574,11 +608,12 @@ function sumHeader(m){
 function sumBlocks(doc,targets,key){
   return targets.map(t=>{
     const x=doc&&doc.targets&&doc.targets[t],text=x&&x.keys&&x.keys[key];
-    return text?h("div",{},targets.length>1?h("span",{class:"badge",style:"margin-top:8px;display:inline-block"},targetName(t)):null,h("div",{class:"sumbox"},text)):null;
+    return text?h("div",{},targets.length>1||t!==GEN?h("span",{class:"badge",style:"margin-top:8px;display:inline-block"},targetName(t)):null,h("div",{class:"sumbox"},text)):null;
   }).filter(Boolean);
 }
-function habitList(set,deck,opp){
-  return S.points.filter(p=>p.kind==="癖・ミス"&&String(setOf(p))===String(set)&&(p.myDeckId||"none")===deck&&(scopeOf(p)==="general"||p.oppClass===opp))
+function habitList(set,deck,opp,oppDeck){
+  const vs=p=>p.oppClass===opp&&(!oppDeck||[opp+"|"+oppDeck,opp].includes(targetOf(p.oppClass,p.oppDeckId)));
+  return S.points.filter(p=>p.kind==="癖・ミス"&&String(setOf(p))===String(set)&&(p.myDeckId||"none")===deck&&(scopeOf(p)==="general"||vs(p)))
     .sort((a,b)=>cnt(b)-cnt(a)||String(b.lastAt||"").localeCompare(String(a.lastAt||"")));
 }
 function habitItem(p){
@@ -589,17 +624,17 @@ function habitItem(p){
 }
 function viewSummary(m){
   m.append(h("h1",{},"まとめ"),
-    h("div",{class:"mute",style:"margin-bottom:10px"},"相手クラスを選ぶと、そのクラス向けと全般の要約を表示します。未解決の疑問は含みません。"));
+    h("div",{class:"mute",style:"margin-bottom:10px"},"相手クラス（とデッキ）を選ぶと、その相手向けと全般の要約を表示します。未解決の疑問は含みません。"));
   const r=sumHeader(m);
   if(!r)return;
   const card=([key,label],targets)=>{
     const blocks=sumBlocks(r.doc,targets,key);
     return blocks.length?h("div",{class:"card"},h("b",{},label),blocks):null;
   };
-  const habitSum=sumBlocks(r.doc,r.targets,"habit"),habits=habitList(r.set,r.deck,S.sv.opp);
+  const habitSum=sumBlocks(r.doc,r.targets,"habit"),habits=habitList(r.set,r.deck,S.sv.opp,S.sv.oppDeck);
   if(habitSum.length||habits.length)m.append(h("div",{class:"card"},h("b",{},"癖・ミス"),habitSum,habits.map(habitItem)));
   /* 相手クラスを選んだときの脅威は、そのクラスの分だけ */
-  const all=ALL_KEYS.map(x=>card(x,x[0]==="threat"?[r.targets[0]]:r.targets)).filter(Boolean);
+  const all=ALL_KEYS.map(x=>card(x,x[0]==="threat"&&S.sv.opp!==GEN?r.targets.filter(t=>t!==GEN):r.targets)).filter(Boolean);
   const phases=TURNS.map(x=>card(x,r.targets)).filter(Boolean);
   if(all.length)m.append(h("h2",{},"全体"),...all);
   if(phases.length)m.append(h("h2",{},"場面別"),...phases);
