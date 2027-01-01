@@ -3,13 +3,23 @@ const CLASSES=["エルフ","ロイヤル","ウィッチ","ドラゴン","ナイ�
 const KINDS_M=["疑問","癖・ミス","カードの使いどころ","勝ち筋","相手の脅威","大局観"];
 const KINDS_V=[...KINDS_M,"配信者との差"];
 const KINDS=[...KINDS_V,"その他"];
-const FULL_KINDS=["疑問","配信者との差","その他"];
-const isFull=k=>FULL_KINDS.includes(k);
 /* 大局観: 段階ごとの考え方を p.big に持つ。備考は p.note。試合全体の気づきなので区切りは付けない */
 const BIG="大局観";
 const BIG_FIELDS=[["m","マリガン"],["early","序盤"],["mid","中盤"],["late","終盤"],["end","エンドゲーム"]];
 const bigVals=p=>BIG_FIELDS.map(([k])=>(p.big&&p.big[k])||"");
 const bigRows=p=>BIG_FIELDS.map(([k,l])=>[l,(p.big&&p.big[k])||""]).filter(([,v])=>v.trim());
+/* 大局観以外の欄は 疑問(situation)・考察(choice)・結論(conclusion)。以前の欄の内容はここで移す */
+function normFields(p){
+  if(!p||p.kind===BIG)return p;
+  const has=v=>String(v||"").trim();
+  if(has(p.alternative)){
+    const v=p.sourceType==="video";
+    p.choice=[has(p.choice)?(v?"配信者の操作: ":"自分の選択: ")+p.choice:"",(v?"自分ならどうする: ":"別の選択肢: ")+p.alternative].filter(Boolean).join("\n");
+    p.alternative="";
+  }
+  if(has(p.note)){p.conclusion=[p.conclusion,p.note].filter(has).join("\n");p.note="";}
+  return p;
+}
 const normKind=k=>k==="悩んだ"?"疑問":(KINDS.includes(k)?k:"その他");
 const cardsOf=x=>Array.isArray(x&&x.cards)?x.cards.filter(c=>typeof c==="string"&&c.trim()):[];
 const cnt=p=>Math.max(1,Number(p&&p.count)||1);
@@ -40,8 +50,8 @@ function normTurns(o){
   return r;
 }
 const turnLabel=t=>{const k=normTurn(t);const f=TURNS.find(x=>x[0]===k);return f?f[1]:"";};
-const S={base:"",shared:false,db:null,dl:null,assets:null,sample:null,sumBusy:false,sumErr:"",sumNote:"",sumSplit:"",summaries:[],hq:"",sv:{set:"",deck:null,opp:"general"},uid:null,decks:[],matches:[],videos:[],points:[],conf:{},tab:"home",memoType:"match",slow:false,err:"",
-  fm:{set:"",oppClass:"",oppDeck:"",tag:"",q:""},fp:{set:"",oppClass:"",oppDeck:"",myDeck:"",kind:"",scope:"",status:"",tag:"",card:"",sort:"",q:""},sets:[],settings:[],cards:[],setSel:0,lastKind:""};
+const S={base:"",shared:false,db:null,dl:null,assets:null,sample:null,sumBusy:false,sumErr:"",sumNote:"",sumSplit:"",summaries:[],hq:"",hAll:false,sv:{set:"",deck:null,opp:"general"},uid:null,decks:[],matches:[],videos:[],points:[],conf:{},tab:"home",memoType:"match",slow:false,err:"",
+  fm:{set:"",oppClass:"",oppDeck:"",tag:"",q:""},sets:[],settings:[],cards:[],setSel:0,lastKind:""};
 const COLS=["decks","matches","videos","points","sets","cards","summaries"];
 const SUBS=[...COLS,"settings"];
 
@@ -74,7 +84,7 @@ function subscribe(){
   SUBS.forEach(name=>{
     colRef(name).onSnapshot(snap=>{
       S[name]=snap.docs.map(d=>Object.assign({},d.data(),{id:d.id}));
-      if(name==="points")S.points.forEach(p=>{p.kind=normKind(p.kind);});
+      if(name==="points")S.points.forEach(p=>{p.kind=normKind(p.kind);normFields(p);});
       S.conf[name]=!snap.metadata.fromCache;
       refresh();
     },e=>{S.err="データを読み込めません（"+(e&&e.code||"error")+"）。ページを開き直してください。";refresh();});
@@ -82,7 +92,6 @@ function subscribe(){
   setTimeout(()=>{if(!allConf()){S.slow=true;refresh();}},10000);
 }
 function refresh(){
-  if(S.tab==="points"&&document.activeElement&&document.activeElement.id==="kw"){renderPointsList();return;}
   if(S.tab==="memos"&&document.activeElement&&document.activeElement.id==="kw"){renderMemoList();return;}
   if(S.tab==="home"&&document.activeElement&&document.activeElement.id==="kw"){renderHomeBody();return;}
   renderMain();
@@ -207,7 +216,7 @@ function withPaste(container,ib){
 }
 
 /* ---------- 画面: 共通 ---------- */
-const TABS=[["home","⌂","ホーム"],["memos","☰","メモ"],["summary","≣","まとめ"],["pre","⚑","試合前"],["points","✓","ポイント"],["settings","⚙","設定"]];
+const TABS=[["home","⌂","ホーム"],["memos","☰","メモ"],["summary","≣","まとめ"],["settings","⚙","設定"]];
 function renderNav(){
   $("#nav").replaceChildren(...TABS.map(([k,ic,l])=>h("button",{"data-tab":k,onclick:()=>{S.tab=k;renderMain();window.scrollTo(0,0);}},h("b",{},ic),l)));
 }
@@ -217,7 +226,7 @@ function renderMain(){
   if(S.err)m.append(h("div",{class:"banner err"},S.err));
   else if(S.base&&S.shared)m.append(h("div",{class:"banner"},"ユーザーを識別できないため、共有領域に保存しています。別の画面（アプリ内表示とブラウザなど）で開くと、保存先が異なりデータが見えないことがあります。"));
   if(!S.err&&S.base&&!allConf())m.append(h("div",{class:"banner"},S.slow?"データを取得できていません。通信状況を確認してください。":"同期中…"));
-  ({home:viewHome,memos:viewMemos,summary:viewSummary,pre:viewPre,points:viewPoints,settings:viewSettings})[S.tab](m);
+  ({home:viewHome,memos:viewMemos,summary:viewSummary,settings:viewSettings})[S.tab](m);
 }
 const byDate=(a,b)=>String(b.date||"").localeCompare(String(a.date||""))||(b.createdAt||0)-(a.createdAt||0);
 
@@ -236,15 +245,12 @@ function memoCard(type,x){
     body?h("div",{class:"mute"},String(body).replace(/\s+/g," ").slice(0,90)):null,
     chips(tagsOf(x)));
 }
-function goCard(c){S.fp.card=c;S.tab="points";renderMain();window.scrollTo(0,0);}
+function goCard(c){S.hq=c;S.tab="home";renderMain();window.scrollTo(0,0);}
 function pointBody(p,v){
-  const full=isFull(p.kind);
   return [
-    full?[fieldRow("場面・盤面",p.situation),fieldRow(v?"配信者の操作":"自分の選択",p.choice),
-      fieldRow(v?"自分ならどうする／違い":"別の選択肢",p.alternative),fieldRow("結論・学び",p.conclusion)]:null,
-    p.kind===BIG?bigRows(p).map(([l,t])=>fieldRow(l,t)):null,
-    fieldRow(p.kind===BIG?"備考":full?"メモ":"一言メモ",p.note),
-    cardsOf(p).length?h("div",{class:"chips"},cardsOf(p).map(c=>h("button",{type:"button",class:"chip",title:"このカードで絞り込む",onclick:()=>goCard(c)},"🃏 "+c))):null];
+    p.kind===BIG?[...bigRows(p).map(([l,t])=>fieldRow(l,t)),fieldRow("備考",p.note)]
+      :[fieldRow("疑問",p.situation),fieldRow("考察",p.choice),fieldRow("結論",p.conclusion)],
+    cardsOf(p).length?h("div",{class:"chips"},cardsOf(p).map(c=>h("button",{type:"button",class:"chip",title:"このカードで検索",onclick:()=>goCard(c)},"🃏 "+c))):null];
 }
 async function again(p,b){
   b.disabled=true;
@@ -297,8 +303,8 @@ function memoSegs(x){
     ...TURNS.flatMap(([k,l])=>{const t=turns[k]||{};return [[l,t.flow],[l+"の反省",t.refl]];}),...sideSegs(x)]);
 }
 function pointSegs(p){
-  return segsOf([["場面・盤面",p.situation],["選択",p.choice],["別の選択肢",p.alternative],["結論・学び",p.conclusion],
-    ...(p.kind===BIG?bigRows(p):[]),[p.kind===BIG?"備考":"一言メモ",p.note],...cardsOf(p).map(c=>["カード",c]),...sideSegs(p)]);
+  return segsOf([...(p.kind===BIG?[...bigRows(p),["備考",p.note]]:[["疑問",p.situation],["考察",p.choice],["結論",p.conclusion]]),
+    ...cardsOf(p).map(c=>["カード",c]),...sideSegs(p)]);
 }
 function hitLine(label,text,terms){
   const src=text.replace(/\s+/g," "),{out,map}=foldMap(src);
@@ -362,8 +368,8 @@ function homeBody(m){
     h("button",{type:"button",class:"btn",onclick:openExportQuestions},"未解決の疑問を書き出す")));
   m.append(h("h2",{},"未解決の疑問"));
   if(!un.length)m.append(h("div",{class:"empty"},"未解決の疑問はありません"));
-  un.slice(0,6).forEach(p=>m.append(pointCard(p)));
-  if(un.length>6)m.append(btn("未解決をすべて見る（"+un.length+"件）",()=>{S.fp.status="未解決";S.tab="points";renderMain();}));
+  un.slice(0,S.hAll?un.length:6).forEach(p=>m.append(pointCard(p)));
+  if(un.length>6)m.append(btn(S.hAll?"未解決を少なく表示する":"未解決をすべて見る（"+un.length+"件）",()=>{S.hAll=!S.hAll;renderHomeBody();}));
   m.append(h("h2",{},"最近のメモ"));
   const recent=[...S.matches.map(x=>["match",x]),...S.videos.map(x=>["video",x])].sort((a,b)=>byDate(a[1],b[1])).slice(0,5);
   if(!recent.length)m.append(h("div",{class:"empty"},"まだメモがありません。上のボタンから作成できます。"));
@@ -412,9 +418,11 @@ function sampleErrMsg(e){
 }
 /* ---------- 要約（弾×自分のデッキごとに保存） ---------- */
 const GEN="general";
-const PHASE_KEYS=[...TURNS,["all","全体"]];
-const KIND_KEYS=[["big","大局観","大局観"],["habit","癖・ミス","癖・ミス"],["card","カードの使いどころ","カードの使いどころ"],["win","勝ち筋","勝ち筋"],["threat","相手の脅威","相手の脅威"],["answer","解決済みの結論","解決済みの結論"]];
-const SUM_KEYS=[...PHASE_KEYS.map(x=>x[0]),...KIND_KEYS.map(x=>x[0])];
+/* 要約の欄: 癖・ミス → 全体（種類別） → 場面別。1つの内容は1か所にだけ入る */
+const ALL_KEYS=[["card","カードの使いどころ"],["win","勝ち筋"],["threat","相手の脅威"],["answer","解決済みの結論"],["diff","配信者との差"],["memo","メモ本文・大局観の備考"]];
+const SEC_KEYS=[["habit","癖・ミス"],...ALL_KEYS,...TURNS];
+const KIND_SEC={"癖・ミス":"habit","カードの使いどころ":"card","勝ち筋":"win","相手の脅威":"threat","疑問":"answer","配信者との差":"diff"};
+const SUM_KEYS=SEC_KEYS.map(x=>x[0]);
 const PROMPT_MAX=40000;
 const targetName=t=>t===GEN?"全般":"vs "+t;
 const sumId=(set,deck)=>"sum_s"+set+"_"+deck;
@@ -422,10 +430,8 @@ const sumDoc=(set,deck)=>(S.summaries||[]).find(d=>d.id===sumId(set,deck))||null
 
 function pointText(p){
   const parts=[];
-  const add=(l,t)=>{if(String(t||"").trim())parts.push((l?l+"=":"")+cut(t));};
-  if(isFull(p.kind)){add("場面",p.situation);add("選択",p.choice);add("別の選択肢",p.alternative);add("結論",p.conclusion);add("メモ",p.note);}
-  else if(p.kind===BIG){bigRows(p).forEach(([l,t])=>add(l,t));add("備考",p.note);}
-  else add("",p.note);
+  const add=(l,t)=>{if(String(t||"").trim())parts.push(l+"="+cut(t));};
+  add("疑問",p.situation);add("考察",p.choice);add("結論",p.conclusion);
   if(cardsOf(p).length)parts.push("カード="+cardsOf(p).join("、"));
   if(parts.length&&p.kind==="癖・ミス")parts.push("回数="+cnt(p));
   return parts.join(" / ");
@@ -433,28 +439,37 @@ function pointText(p){
 /* 要約の材料。deck は自分のデッキID（"none"=デッキ未選択）。未解決の疑問は入れない */
 function sumItems(set,deck){
   const out=[],my=x=>(x.myDeckId||"none")===deck,inSet=x=>String(setOf(x))===String(set);
-  const push=(key,target,phase,kind,text)=>out.push({key,target,phase,kind,text});
+  const push=(key,target,sec,kind,text)=>out.push({key,target,sec,kind,text});
   [["match",S.matches],["video",S.videos]].forEach(([type,list])=>list.filter(x=>inSet(x)&&my(x)).forEach(x=>{
     const m=type==="match",target=x.oppClass||GEN,turns=normTurns(x.turns);
-    const add=(phase,a,b)=>{const t=[a?(m?"展開=":"配信者の動き=")+cut(a):"",b?(m?"反省=":"気づき=")+cut(b):""].filter(Boolean).join(" / ");
-      if(t)push("m:"+x.id+":"+phase,target,phase,"メモ本文",t);};
+    const add=(sec,a,b)=>{const t=[a?(m?"展開=":"配信者の動き=")+cut(a):"",b?(m?"反省=":"気づき=")+cut(b):""].filter(Boolean).join(" / ");
+      if(t)push("m:"+x.id+":"+sec,target,sec,"メモ本文",t);};
     TURNS.forEach(([k])=>{const t=turns[k]||{};add(k,t.flow,t.refl);});
-    add("all",m?x.flow:x.memo,m?x.reflection:"");
+    add("memo",m?x.flow:x.memo,m?x.reflection:"");
   }));
   S.points.filter(inSet).forEach(p=>{
     const threat=p.kind==="相手の脅威";
     if(isOpen(p)||!(my(p)||threat))return;
-    const text=pointText(p);if(!text)return;
-    const kind=p.kind==="疑問"?"解決済みの結論":p.kind;
     const target=scopeOf(p)==="matchup"&&p.oppClass?p.oppClass:GEN;
-    const phase=my(p)?(normTurn(p.turn)||"all"):"";   /* 他のデッキの脅威は、場面別には入れない */
-    push("p:"+p.id,target,phase,kind,text);
-    /* 全般の脅威も、その相手を選んだときに出るようにする（場面別は全般側だけ） */
-    if(threat&&target===GEN&&p.oppClass)push("p:"+p.id,p.oppClass,"",kind,text);
+    if(p.kind===BIG){
+      const rows=BIG_FIELDS.map(([k])=>[k,cut(p.big&&p.big[k])]);
+      rows.push(["memo",cut(p.note)]);
+      const used=rows.filter(r=>r[1]);
+      if(used.length&&cardsOf(p).length)used[used.length-1][1]+=" / カード="+cardsOf(p).join("、");
+      used.forEach(([sec,t])=>push("p:"+p.id,target,sec,BIG,t));
+      return;
+    }
+    const text=pointText(p);if(!text)return;
+    const turn=normTurn(p.turn);
+    const sec=p.kind==="癖・ミス"?"habit":(my(p)&&turn)?turn:(KIND_SEC[p.kind]||"memo");
+    const kind=p.kind==="疑問"?"解決済みの結論":p.kind;
+    push("p:"+p.id,target,sec,kind,text);
+    /* 全般の脅威も、その相手を選んだときに「相手の脅威」に出るようにする */
+    if(sec==="threat"&&target===GEN&&p.oppClass)push("p:"+p.id,p.oppClass,sec,kind,text);
   });
   return out;
 }
-function srcOf(items){const o={};items.forEach(i=>{o[i.key]=hashStr((o[i.key]||"")+i.phase+i.kind+i.text);});return o;}
+function srcOf(items){const o={};items.forEach(i=>{o[i.key]=hashStr((o[i.key]||"")+i.sec+i.kind+i.text);});return o;}
 /* 要約に入っていない（追加・変更・削除された）件数 */
 function staleCount(items,doc,targets){
   const keys=new Set();
@@ -465,12 +480,11 @@ function staleCount(items,doc,targets){
   return keys.size;
 }
 function buildPrompt(items,targets){
-  const input=targets.map(t=>({target:t,notes:items.filter(i=>i.target===t).map(i=>({phase:i.phase,kind:i.kind,text:i.text}))}));
+  const input=targets.map(t=>({target:t,notes:items.filter(i=>i.target===t).map(i=>({section:i.sec,kind:i.kind,text:i.text}))}));
   return "あなたはカードゲーム「シャドウバース ワールズビヨンド」のプレイ記録を整理するアシスタントです。以下はプレイヤー本人のメモを、対象(target)ごとに分けたものです。target の general は全ての相手に使える内容、クラス名はその相手との対戦向けの内容です。\n\n"+
-    "targetごとに、次の2通りの切り口で日本語の要約を作ってください。\n"+
-    "1) 場面別: phase が一致するメモをまとめる。キーは "+PHASE_KEYS.map(([k,l])=>k+"("+l+")").join("、")+"。phase が空のメモは場面別に入れない\n"+
-    "2) 種類別: kind が一致するメモをまとめる。キーは "+KIND_KEYS.map(([k,,kind])=>k+"("+kind+")").join("、")+"\n"+
-    "ルール:\n- 該当するメモがないキーは出力しない\n- 重複する内容はまとめ、繰り返し出てくるものや回数の多い癖・ミスを先にする\n- カード名は省略せずに残す\n- 各キーは「・」で始める箇条書きで最大5行、1行は60文字程度まで\n- 大局観は段階（マリガン〜エンドゲーム）の流れが分かるようにまとめる\n- メモに書かれていない内容を推測で足さない\n- target をまたいで内容を混ぜない\n\n"+
+    "targetごとに、メモを section が同じもの同士でまとめて日本語の要約を作ってください。section はそのまま出力のキーになります: "+SEC_KEYS.map(([k,l])=>k+"("+l+")").join("、")+"\n"+
+    "各メモは、その section のキーにだけ入れ、他のキーには重ねて書かないでください。\n"+
+    "ルール:\n- 該当するメモがないキーは出力しない\n- 重複する内容はまとめ、繰り返し出てくるものや回数の多い癖・ミスを先にする\n- カード名は省略せずに残す\n- 各キーは「・」で始める箇条書きで最大5行、1行は60文字程度まで\n- m〜end は段階（マリガン〜エンドゲーム）の流れが分かるようにまとめる\n- メモに書かれていない内容を推測で足さない\n- target をまたいで内容を混ぜない\n\n"+
     "出力はJSONのみ: {\"targets\":{\"<target>\":{\"<key>\":\"要約テキスト\"}}}\n\n入力:\n"+JSON.stringify(input);
 }
 /* 返事が途中で切れていても、最後まで届いた対象だけは拾う */
@@ -542,7 +556,7 @@ function sumHeader(m){
     h("div",{class:"row wrap",style:"justify-content:flex-start;margin-top:6px"},[GEN,...CLASSES].filter(t=>items.some(i=>i.target===t)).map(t=>btn(targetName(t),()=>summarize(set,deck,t),"sm")))));
   if(S.sumNote)m.append(h("div",{class:"banner"},S.sumNote));
   if(S.sumErr)m.append(h("div",{class:"banner err"},S.sumErr));
-  return {doc,targets};
+  return {doc,targets,set,deck};
 }
 function sumBlocks(doc,targets,key){
   return targets.map(t=>{
@@ -550,67 +564,33 @@ function sumBlocks(doc,targets,key){
     return text?h("div",{},targets.length>1?h("span",{class:"badge",style:"margin-top:8px;display:inline-block"},targetName(t)):null,h("div",{class:"sumbox"},text)):null;
   }).filter(Boolean);
 }
-function sumSections(m,r,list,targetsFor){
-  let n=0;
-  list.forEach(([key,label])=>{
-    const blocks=sumBlocks(r.doc,targetsFor?targetsFor(key):r.targets,key);
-    if(!blocks.length)return;
-    n++;m.append(h("div",{class:"card"},h("b",{},label),blocks));
-  });
-  if(!n)m.append(h("div",{class:"empty"},"この条件の要約はまだありません"));
+function habitList(set,deck,opp){
+  return S.points.filter(p=>p.kind==="癖・ミス"&&String(setOf(p))===String(set)&&(p.myDeckId||"none")===deck&&(scopeOf(p)==="general"||p.oppClass===opp))
+    .sort((a,b)=>cnt(b)-cnt(a)||String(b.lastAt||"").localeCompare(String(a.lastAt||"")));
+}
+function habitItem(p){
+  return h("div",{style:"border-top:1px solid var(--line);margin-top:10px;padding-top:8px"},
+    h("div",{class:"row wrap"},habitBadge(p),scopeText(p)?h("span",{class:"badge warn"},scopeText(p)):null,turnLabel(p.turn)?h("span",{class:"badge"},turnLabel(p.turn)):null),
+    pointBody(p,p.sourceType==="video"),
+    h("div",{class:"row wrap",style:"margin-top:6px"},againBtn(p),openSrcBtn(p)));
 }
 function viewSummary(m){
   m.append(h("h1",{},"まとめ"),
-    h("div",{class:"mute",style:"margin-bottom:10px"},"場面ごとの要約です。未解決の疑問は含みません。元の記入はメモ・ポイント画面で見られます。"));
+    h("div",{class:"mute",style:"margin-bottom:10px"},"相手クラスを選ぶと、そのクラス向けと全般の要約を表示します。未解決の疑問は含みません。"));
   const r=sumHeader(m);
-  if(r)sumSections(m,r,PHASE_KEYS);
-}
-function viewPre(m){
-  m.append(h("h1",{},"試合前に見る"),
-    h("div",{class:"mute",style:"margin-bottom:10px"},"種類ごとの要約です。相手クラスを選ぶと、そのクラス向けと全般の要約を表示します。"));
-  const r=sumHeader(m);
+  if(!r)return;
+  const card=([key,label],targets)=>{
+    const blocks=sumBlocks(r.doc,targets,key);
+    return blocks.length?h("div",{class:"card"},h("b",{},label),blocks):null;
+  };
+  const habitSum=sumBlocks(r.doc,r.targets,"habit"),habits=habitList(r.set,r.deck,S.sv.opp);
+  if(habitSum.length||habits.length)m.append(h("div",{class:"card"},h("b",{},"癖・ミス"),habitSum,habits.map(habitItem)));
   /* 相手クラスを選んだときの脅威は、そのクラスの分だけ */
-  if(r)sumSections(m,r,KIND_KEYS,key=>key==="threat"?[r.targets[0]]:r.targets);
-}
-
-/* ---------- 画面: ポイント一覧 ---------- */
-function viewPoints(m){
-  const f=S.fp;
-  m.append(h("div",{class:"row"},h("h1",{style:"margin:0"},"ポイント"),h("span",{class:"sp"}),btn("未解決の疑問を書き出す",openExportQuestions,"sm")));
-  m.append(h("div",{class:"mute"},"状態は「疑問」にだけあります。"),h("div",{style:"margin:4px 0 10px"},seg([["","すべて"],["未解決","未解決の疑問"],["解決済み","解決済みの疑問"]],f.status,v=>{f.status=v;renderMain();})));
-  m.append(h("div",{style:"margin-bottom:10px"},seg([["","新しい順"],["count","回数の多い順（癖・ミス）"]],f.sort,v=>{f.sort=v;renderMain();})));
-  m.append(h("div",{class:"grid"},
-    sel([["","弾: すべて"],...setOpts()],f.set,v=>{f.set=v;f.oppDeck="";f.myDeck="";renderMain();}),
-    sel([["","相手クラス: すべて"],...CLASSES.map(c=>[c,c])],f.oppClass,v=>{f.oppClass=v;f.oppDeck="";renderMain();}),
-    sel([["","相手デッキ: すべて"],...deckOptions(f.oppClass,f.set)],f.oppDeck,v=>{f.oppDeck=v;renderMain();}),
-    sel([["","自分のデッキ: すべて"],...deckOptions("",f.set)],f.myDeck,v=>{f.myDeck=v;renderMain();}),
-    sel([["","種類: すべて"],...KINDS.map(k=>[k,k])],f.kind,v=>{f.kind=v;renderMain();}),
-    sel([["","範囲: すべて"],...SCOPES],f.scope,v=>{f.scope=v;renderMain();}),
-    sel([["","カード: すべて"],...allCards().map(c=>[c.name,c.name+"（"+c.n+"）"])],f.card,v=>{f.card=v;renderMain();}),
-    sel([["","タグ: すべて"],...allTags().map(t=>[t,t])],f.tag,v=>{f.tag=v;renderMain();}),
-    h("input",{type:"search",id:"kw",placeholder:"キーワード検索",value:f.q,oninput:e=>{f.q=e.target.value;renderPointsList();}})));
-  m.append(h("div",{id:"plist"}));
-  renderPointsList();
-}
-function renderPointsList(){
-  const box=$("#plist");if(!box)return;
-  const f=S.fp,terms=termsOf(f.q);
-  const list=S.points.filter(p=>{
-    if(f.set&&String(setOf(p))!==f.set)return false;
-    if(f.oppClass&&p.oppClass!==f.oppClass)return false;
-    if(f.oppDeck&&p.oppDeckId!==f.oppDeck)return false;
-    if(f.myDeck&&p.myDeckId!==f.myDeck)return false;
-    if(f.kind&&p.kind!==f.kind)return false;
-    if(f.scope&&scopeOf(p)!==f.scope)return false;
-    if(f.status&&!(p.kind==="疑問"&&(p.status||"未解決")===f.status))return false;
-    if(f.card&&!cardsOf(p).includes(f.card))return false;
-    if(f.tag&&!tagsOf(p).includes(f.tag))return false;
-    if(terms.length&&!matches(pointSegs(p),terms))return false;
-    return true;}).sort((a,b)=>{
-    if(f.sort==="count"){const ca=a.kind==="癖・ミス"?cnt(a):0,cb=b.kind==="癖・ミス"?cnt(b):0;if(ca!==cb)return cb-ca;
-      const la=String(a.lastAt||"");const lb=String(b.lastAt||"");if(la!==lb)return lb.localeCompare(la);}
-    return String(b.date||"").localeCompare(String(a.date||""))||(b.updatedAt||0)-(a.updatedAt||0);});
-  box.replaceChildren(h("div",{class:"mute",style:"margin:8px 0"},list.length+"件"),...(list.length?list.map(pointCard):[h("div",{class:"empty"},"該当するポイントがありません")]));
+  const all=ALL_KEYS.map(x=>card(x,x[0]==="threat"?[r.targets[0]]:r.targets)).filter(Boolean);
+  const phases=TURNS.map(x=>card(x,r.targets)).filter(Boolean);
+  if(all.length)m.append(h("h2",{},"全体"),...all);
+  if(phases.length)m.append(h("h2",{},"場面別"),...phases);
+  if(!habitSum.length&&!all.length&&!phases.length)m.append(h("div",{class:"empty"},"この条件の要約はまだありません"));
 }
 
 /* ---------- 画面: 設定 ---------- */
@@ -685,13 +665,13 @@ function viewSettings(m){
   if(!tags.length)m.append(h("div",{class:"mute"},"タグはまだありません"));
   else m.append(h("div",{class:"card"},tags.map(t=>h("div",{class:"row",style:"margin:6px 0"},h("span",{class:"sp"},t+"（"+tagCount(t)+"）"),
     btn("名前変更・統合",async()=>{const n=await askText("「"+t+"」の新しい名前（既存のタグ名にすると統合されます）",t);if(n&&n.trim()&&n.trim()!==t)await retag(t,n.trim());},"sm"),
-    btn("削除",async()=>{if(await askConfirm("タグ「"+t+"」を、すべてのメモとポイントから外しますか？","外す",true))await retag(t,null);},"sm danger")))));
+    btn("削除",async()=>{if(await askConfirm("タグ「"+t+"」を、すべてのメモと気づきから外しますか？","外す",true))await retag(t,null);},"sm danger")))));
   m.append(h("h2",{},"カード名管理"));
   const cl=allCards();
   if(!cl.length)m.append(h("div",{class:"mute"},"カード名はまだありません（気づきにカード名を付けると登録されます）"));
   else m.append(h("div",{class:"card"},cl.map(c=>h("div",{class:"row",style:"margin:6px 0"},h("span",{class:"sp"},c.name+"（"+c.n+"）"),
     btn("名前変更・統合",async()=>{const n=await askText("「"+c.name+"」の新しい名前（既存のカード名にすると統合されます）",c.name);if(n&&n.trim()&&n.trim()!==c.name)await recard(c.name,n.trim());},"sm"),
-    btn("削除",async()=>{if(await askConfirm("カード名「"+c.name+"」を、すべてのポイントから外しますか？","外す",true))await recard(c.name,null);},"sm danger")))));
+    btn("削除",async()=>{if(await askConfirm("カード名「"+c.name+"」を、すべての気づきから外しますか？","外す",true))await recard(c.name,null);},"sm danger")))));
   m.append(h("h2",{},"Googleドライブで同期"));
   m.append(SWBSync.settingsCard());
   m.append(h("h2",{},"バックアップ"));
@@ -738,7 +718,7 @@ async function importJson(file){
   const arr=c=>Array.isArray(obj[c])?obj[c].filter(x=>x&&typeof x==="object"):[];
   const n=COLS.map(c=>arr(c).length);
   if(!n.some(v=>v>0)){toast("読み込めるデータがありません");return;}
-  if(!await askConfirm("デッキ"+n[0]+"件・対戦"+n[1]+"件・動画"+n[2]+"件・ポイント"+n[3]+"件を読み込みます。\n同じIDのデータは上書きされます。","読み込む"))return;
+  if(!await askConfirm("デッキ"+n[0]+"件・対戦"+n[1]+"件・動画"+n[2]+"件・気づき"+n[3]+"件を読み込みます。\n同じIDのデータは上書きされます。","読み込む"))return;
   const map={decks:{},matches:{},videos:{}};
   const newId=(c,old)=>{if(map[c][old]!==undefined)return map[c][old];const id=validId(old)?old:colRef(c).doc().id;map[c][old]=id;return id;};
   const rid=(c,old)=>old?newId(c,old):old;
@@ -774,12 +754,11 @@ function questionsText(){
     ps.slice().sort((a,b)=>(a.order||0)-(b.order||0)).forEach(p=>{
       const one=x=>String(x||"").replace(/\s*\n\s*/g," ");
       const ph=turnLabel(p.turn);
-      const main=[p.note,p.situation].filter(Boolean).map(one).join(" / ");
+      const main=[p.situation,p.note].filter(Boolean).map(one).join(" / ");
       out.push("・"+(ph?"［"+ph+"］":"")+main+(cardsOf(p).length?"（カード: "+cardsOf(p).join("、")+"）":""));
       /* 空欄でも書き込めるよう、見出しは常に出す */
-      out.push("　"+(v?"配信者の操作":"自分の選択")+"："+one(p.choice));
-      out.push("　"+(v?"自分ならどうする":"別の選択肢")+"："+one(p.alternative));
-      out.push("　結論・学び："+one(p.conclusion));
+      out.push("　考察："+one(p.choice));
+      out.push("　結論："+one(p.conclusion));
     });
     out.push("");
   });
@@ -801,8 +780,8 @@ function localParse(text,kinds){
   const alias={"疑問":"疑問","癖":"癖・ミス","ミス":"癖・ミス","癖・ミス":"癖・ミス","使いどころ":"カードの使いどころ","カードの使いどころ":"カードの使いどころ","勝ち筋":"勝ち筋","脅威":"相手の脅威","相手の脅威":"相手の脅威","配信者との差":"配信者との差"};
   const out=[];
   text.split(/\n+/).map(l=>l.replace(/^[\s\-・*•　]+/,"").trim()).filter(Boolean).forEach(l=>{
-    const fm=l.match(/^(自分の選択|配信者の操作|選択|別の選択肢|自分ならどうする|結論・学び|結論)\s*[:：]\s*(.*)$/);
-    if(fm){const last=out[out.length-1];const key=/選択$|操作$|^選択/.test(fm[1])&&!/別/.test(fm[1])?"choice":/別|自分なら/.test(fm[1])?"alternative":"conclusion";
+    const fm=l.match(/^(考察|自分の選択|配信者の操作|選択|別の選択肢|自分ならどうする|結論・学び|結論)\s*[:：]\s*(.*)$/);
+    if(fm){const last=out[out.length-1];const key=/考察|選択$|操作$|^選択/.test(fm[1])&&!/別/.test(fm[1])?"choice":/別|自分なら/.test(fm[1])?"alternative":"conclusion";
       if(last&&fm[2].trim())last[key]=fm[2].trim();return null;}
     let kind="疑問";const m=l.match(/^(疑問|癖・ミス|癖|ミス|カードの使いどころ|使いどころ|勝ち筋|相手の脅威|脅威|配信者との差)\s*[:：]\s*(.*)$/);
     if(m){kind=alias[m[1]];l=m[2];}
@@ -819,12 +798,12 @@ function normParsed(list,kinds){
     if(!x||typeof x!=="object")return null;
     const str=v=>typeof v==="string"?v.trim():"";
     const kind=kinds.includes(x.kind)?x.kind:"疑問";
-    const full=isFull(kind);
     const main=str(x.note)||str(x.situation);
-    const p={kind,turn:normTurn(x.phase!=null?x.phase:x.turn),note:"",situation:"",choice:"",alternative:"",conclusion:"",
+    const p={kind,turn:normTurn(x.phase!=null?x.phase:x.turn),note:"",situation:"",choice:str(x.choice),alternative:str(x.alternative),conclusion:str(x.conclusion),
       cards:[...new Set((Array.isArray(x.cards)?x.cards:[]).map(str).filter(Boolean))].slice(0,10)};
-    if(full){p.situation=main;p.choice=str(x.choice);p.alternative=str(x.alternative);p.conclusion=str(x.conclusion);}
-    else p.note=main;
+    /* 本文だけの気づきは、疑問系なら「疑問」、それ以外は「結論」へ */
+    if(kind==="疑問"||kind==="配信者との差"||p.choice||p.alternative||p.conclusion)p.situation=main;else p.conclusion=main;
+    normFields(p);
     return (p.note||p.situation||p.choice||p.alternative||p.conclusion||p.cards.length)?p:null;
   }).filter(Boolean);
 }
@@ -851,8 +830,8 @@ function openImportNotes(){
             "種類(kind)は次のいずれか: "+kinds().join("、")+"\n"+
             "- 疑問: 答えが出ていない判断（どちらにすべきか分からない等）\n- 癖・ミス: 繰り返しやりがちなミス\n- カードの使いどころ: 自分のカードをいつ使うか\n- 勝ち筋: 勝ちパターンと必要なパーツ\n- 相手の脅威: 相手のカードの警戒・読み\n"+(type==="video"?"- 配信者との差: 配信者の操作と自分の違い\n":"")+
             "区切り(phase)は次のいずれか。分からなければ空文字: m(マリガン) / early(序盤・進化前) / mid(中盤・黄進化) / late(終盤・紫進化) / end(エンドゲーム)\n"+
-            "ルール:\n- 「自分の選択：」「別の選択肢：」「結論・学び：」（動画は「配信者の操作：」「自分ならどうする：」）の見出しが付いた行は、直前の気づきの choice / alternative / conclusion に入れる。見出しだけで中身が空なら空文字のままにする\n- 書かれていないことを推測で足さない。元の言い回しをなるべく残して短く整える\n- note に気づき本文を入れる。kindが疑問のときは note に疑問の内容を入れ、choice(自分の選択)・alternative(別の選択肢)・conclusion(結論)は、メモに明記されている場合だけ入れる\n- cards にはメモに出てくるカード名を入れる。登録済みのカード名と同じカードなら、その表記に合わせる\n- 登録済みカード名: "+JSON.stringify(names)+"\n\n"+
-            "出力はJSONのみ: {\"points\":[{\"kind\":\"\",\"phase\":\"\",\"note\":\"\",\"choice\":\"\",\"alternative\":\"\",\"conclusion\":\"\",\"cards\":[]}]}\n\nメモ:\n"+text.slice(0,8000);
+            "ルール:\n- 「考察：」「結論：」の見出しが付いた行は、直前の気づきの choice(考察) / conclusion(結論) に入れる。見出しだけで中身が空なら空文字のままにする\n- 書かれていないことを推測で足さない。元の言い回しをなるべく残して短く整える\n- note に気づき本文を入れる。choice(考察)・conclusion(結論)は、メモに明記されている場合だけ入れる\n- cards にはメモに出てくるカード名を入れる。登録済みのカード名と同じカードなら、その表記に合わせる\n- 登録済みカード名: "+JSON.stringify(names)+"\n\n"+
+            "出力はJSONのみ: {\"points\":[{\"kind\":\"\",\"phase\":\"\",\"note\":\"\",\"choice\":\"\",\"conclusion\":\"\",\"cards\":[]}]}\n\nメモ:\n"+text.slice(0,8000);
           const r=await S.sample.json(prompt,{signal:ctl.signal});
           pts=normParsed(r&&r.points,kinds());
         }else pts=normParsed(localParse(text,kinds()),kinds());
@@ -932,7 +911,7 @@ function openEditor2(type,id,focusPid,seed,draft){
   document.addEventListener("visibilitychange",onHide);window.addEventListener("pagehide",writeDraft);
   if(draft){
     Object.assign(d,draft.d);
-    pts.length=0;draft.pts.forEach(p=>pts.push(p));
+    pts.length=0;draft.pts.forEach(p=>pts.push(normFields(p)));
     removed.length=0;(draft.removed||[]).forEach(r=>removed.push(r));
     pts.forEach(p=>{if(p.turn)openSet.add(p.turn);});
     dirty=true;
@@ -1007,15 +986,15 @@ function openEditor2(type,id,focusPid,seed,draft){
   }
   const hasContent=p=>!!([p.note,...bigVals(p),p.situation,p.choice,p.alternative,p.conclusion].join("").trim()||(p.images||[]).length||(p.cards||[]).length);
   function pointEditor(p,n){
-    const v=!isM,full=isFull(p.kind);
+    const v=!isM;
     const ptf=(label,key,rows)=>field(label,h("textarea",{rows,value:p[key]||"",oninput:e=>{p[key]=e.target.value;}}));
     const ib=imageField(p.images,mark);
     const usable=p.turn?kinds.filter(k=>k!==BIG):kinds;
     const opts=usable.includes(p.kind)?usable:[...usable,p.kind];
     const kindRow=h("div",{class:"chips kinds",role:"group","aria-label":"種類"},opts.map(k=>h("button",{type:"button",class:"chip"+(k===p.kind?" on":""),"aria-pressed":k===p.kind?"true":"false",onclick:()=>{
       if(k===p.kind)return;
-      if(isFull(k)&&!isFull(p.kind)&&p.note&&!p.situation){p.situation=p.note;p.note="";}
-      else if(!isFull(k)&&isFull(p.kind)&&!p.note&&p.situation&&!p.choice&&!p.alternative&&!p.conclusion){p.note=p.situation;p.situation="";}
+      if(k===BIG){if(!p.note&&p.conclusion&&!p.situation&&!p.choice){p.note=p.conclusion;p.conclusion="";}}
+      else if(p.kind===BIG&&p.note&&!p.conclusion){p.conclusion=p.note;p.note="";}
       p.kind=k;S.lastKind=k;mark();drawPts();focusPoint(p.id);}},k)));
     const habit=p.kind==="癖・ミス"?h("div",{class:"row wrap",style:"margin:8px 0"},
       h("span",{},"回数 "+cnt(p)+"回"+(p.lastAt?"（最終 "+p.lastAt+"）":"")),h("span",{class:"sp"}),
@@ -1024,12 +1003,8 @@ function openEditor2(type,id,focusPid,seed,draft){
     const card=h("div",{class:"card pt","data-pid":p.id},
       h("div",{class:"row"},h("b",{class:"sp"},"気づき "+(n+1)),btn("削除",()=>{if(p._old)removed.push(p.id);pts.splice(pts.indexOf(p),1);mark();drawPts();},"sm danger")),
       kindRow,
-      full?[ptf("場面・盤面","situation",3),
-        ptf(v?"配信者の操作":"自分の選択","choice",3),
-        ptf(v?"自分ならどうする／違い":"別の選択肢（こうすればよかった等）","alternative",3),
-        ptf("結論・学び","conclusion",3)]
-        :p.kind===BIG?[...BIG_FIELDS.map(([k,l])=>field(l,h("textarea",{rows:2,"data-big":k,value:(p.big&&p.big[k])||"",oninput:e=>{(p.big=p.big||{})[k]=e.target.value;}}))),ptf("備考","note",2)]
-        :ptf("一言メモ","note",2),
+      p.kind===BIG?[...BIG_FIELDS.map(([k,l])=>field(l,h("textarea",{rows:2,"data-big":k,value:(p.big&&p.big[k])||"",oninput:e=>{(p.big=p.big||{})[k]=e.target.value;}}))),ptf("備考","note",2)]
+        :[ptf("疑問","situation",3),ptf("考察","choice",4),ptf("結論","conclusion",3)],
       h("div",{class:"f"},h("span",{class:"lb"},"カード名（任意）"),cardEditor(p.cards,mark)),
       h("div",{class:"f scopef"},h("span",{class:"lb"},"範囲",p.scope===""?h("span",{class:"badge warn",style:"margin-left:6px"},"必須"):null),
         seg(SCOPES,p.scope===""?"":scopeOf(p),x=>{p.scope=x;mark();drawPts();})),
@@ -1116,7 +1091,7 @@ function openEditor2(type,id,focusPid,seed,draft){
     }
   }
   async function del(){
-    if(!await askConfirm("このメモと、紐づくポイント"+pts.length+"件を削除します。元に戻せません。","削除する",true))return;
+    if(!await askConfirm("このメモと、紐づく気づき"+pts.length+"件を削除します。元に戻せません。","削除する",true))return;
     try{
       for(const p of pts)if(p._old)await colRef("points").doc(p.id).delete();
       for(const rid2 of removed)await colRef("points").doc(rid2).delete();
